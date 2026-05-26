@@ -159,6 +159,7 @@ export default function (view, params) {
         viewMode: 'browse',         // 'browse' | 'search' | 'series'
         providerBrowse: {},         // { [source]: { new: BrowseItem[], popular: BrowseItem[] } }
         lastSearchContext: null,    // { query, all } of the most recent search, for goBack
+        watchedLoaded: false,
 
         // ── Tab switching ──
         switchTab: function (tab) {
@@ -167,6 +168,7 @@ export default function (view, params) {
             view.querySelector('#browseTab').style.display = tab === 'browse' ? '' : 'none';
             view.querySelector('#downloadsTab').style.display = tab === 'downloads' ? '' : 'none';
             view.querySelector('#historyTab').style.display = tab === 'history' ? '' : 'none';
+            view.querySelector('#watchedTab').style.display = tab === 'watched' ? '' : 'none';
 
             if (tab === 'downloads') {
                 this.loadDownloads();
@@ -179,6 +181,10 @@ export default function (view, params) {
                 this.historyOffset = 0;
                 this.loadStats();
                 this.loadHistory(true);
+            }
+
+            if (tab === 'watched') {
+                this.loadWatched();
             }
 
             if (tab === 'browse') {
@@ -540,9 +546,15 @@ export default function (view, params) {
                 html += '</div>';
             }
 
+            // Watch action placeholder (populated asynchronously)
+            html += '<div id="aw-watch-action" style="margin-bottom:0.8em"></div>';
+
             html += '<div id="aw-season-bar"></div>';
             html += '<div id="aw-episodes"></div>';
             content.innerHTML = html;
+
+            // Async: check if already watched and render the button
+            AW.checkWatchStatus(seriesUrl, series.Title || '');
 
             if (series.Seasons && series.Seasons.length > 0) {
                 AW.loadSeason(encodeURIComponent(series.Seasons[0].Url));
@@ -1201,6 +1213,214 @@ export default function (view, params) {
             }
         },
 
+        // ── Watched series ──
+        // Only series providers have a "latest season" to watch; movie providers are skipped.
+        WATCHABLE_SOURCES: ['aniworld', 'sto'],
+
+        checkWatchStatus: function (seriesUrl, seriesTitle) {
+            var container = view.querySelector('#aw-watch-action');
+            if (!container) return;
+            // Clear any existing button so repeated calls don't stack duplicates
+            container.innerHTML = '';
+            var source = this.currentSeriesSource || 'aniworld';
+            if (this.WATCHABLE_SOURCES.indexOf(source) === -1) return;
+
+            // Show the button immediately in "Watch" state (not watching), then update async
+            var btn = document.createElement('button');
+            btn.className = 'aw-watch-toggle aw-watch-btn-inactive';
+            btn.innerHTML = '<i class="fa-solid fa-eye"></i> Watch';
+            btn.title = 'Add to watch list — new episodes in the latest season will be downloaded automatically';
+            btn.onclick = function () { AW.watchSeries(seriesUrl, seriesTitle, source); };
+            container.appendChild(btn);
+
+            ApiClient.fetch({
+                url: ApiClient.getUrl('AniWorld/Watched/IsWatched', { url: seriesUrl }),
+                type: 'GET',
+                dataType: 'json'
+            }).then(function (result) {
+                // Re-fetch the button in case the DOM changed while loading
+                var existingBtn = container.querySelector('.aw-watch-toggle');
+                if (!existingBtn) return;
+                if (result && result.watched) {
+                    existingBtn.className = 'aw-watch-toggle aw-watch-btn-active';
+                    existingBtn.innerHTML = '<i class="fa-solid fa-eye"></i> Watching';
+                    existingBtn.title = 'Remove from watch list';
+                    existingBtn.onclick = function () { AW.unwatchSeries(seriesUrl); };
+                }
+            }).catch(function () { /* keep default "Watch" state */ });
+        },
+
+        watchSeries: function (seriesUrl, seriesTitle, source) {
+            ApiClient.fetch({
+                url: ApiClient.getUrl('AniWorld/Watched'),
+                type: 'POST',
+                contentType: 'application/json',
+                data: JSON.stringify({ seriesUrl: seriesUrl, seriesTitle: seriesTitle, source: source })
+            }).then(function () {
+                AW.checkWatchStatus(seriesUrl, seriesTitle);
+                AW.watchedLoaded = false;
+                AW.updateWatchedBadge();
+            }).catch(function (err) {
+                Dashboard.alert('Could not add to watch list: ' + errMsg(err));
+            });
+        },
+
+        unwatchSeries: function (seriesUrl) {
+            ApiClient.fetch({
+                url: ApiClient.getUrl('AniWorld/Watched'),
+                type: 'GET',
+                dataType: 'json'
+            }).then(function (list) {
+                var norm = function (u) { return String(u || '').replace('/anime/stream/', '/anime/'); };
+                var entry = list && list.find(function (w) { return norm(w.SeriesUrl) === norm(seriesUrl); });
+                if (!entry) return;
+                return ApiClient.fetch({
+                    url: ApiClient.getUrl('AniWorld/Watched/' + entry.Id),
+                    type: 'DELETE'
+                }).then(function () {
+                    AW.checkWatchStatus(seriesUrl, entry.SeriesTitle || '');
+                    AW.watchedLoaded = false;
+                    AW.updateWatchedBadge();
+                });
+            }).catch(function (err) {
+                Dashboard.alert('Could not remove from watch list: ' + errMsg(err));
+            });
+        },
+
+        loadWatched: function () {
+            var container = view.querySelector('#aw-watched');
+            if (!container) return;
+
+            container.innerHTML = '<div class="aw-loading"><span class="aw-spinner"></span> Loading...</div>';
+
+            ApiClient.fetch({
+                url: ApiClient.getUrl('AniWorld/Watched'),
+                type: 'GET',
+                dataType: 'json'
+            }).then(function (list) {
+                AW.watchedLoaded = true;
+                AW.renderWatched(list);
+                AW.updateWatchedBadge(list ? list.length : 0);
+            }).catch(function () {
+                container.innerHTML = '<div class="aw-empty">Failed to load watch list.</div>';
+            });
+        },
+
+        renderWatched: function (list) {
+            var container = view.querySelector('#aw-watched');
+            if (!container) return;
+
+            if (!list || list.length === 0) {
+                container.innerHTML = '<div class="aw-empty"><div class="aw-empty-icon"><i class="fa-solid fa-eye"></i></div>No series on the watch list yet.<br>Open any series and click <strong>Watch</strong> to track new episodes automatically.</div>';
+                return;
+            }
+
+            var html = '<div class="aw-watched-header">';
+            html += '<h3>Watched Series (' + list.length + ')</h3>';
+            html += '<button id="aw-watched-check-all" class="aw-btn aw-btn-primary aw-btn-sm" onclick="window.AW.checkAllNow()"><i class="fa-solid fa-rotate-right"></i> Check Now</button>';
+            html += '</div>';
+            html += '<div class="aw-watched-list">';
+
+            list.forEach(function (entry) {
+                var entrySource = entry.Source || 'aniworld';
+                html += '<div class="aw-watched-item">';
+                html += '<div class="aw-watched-info">';
+                html += '<strong>';
+                html += '<img class="aw-source-logo" src="' + siteLogoUrl(entrySource) + '" onerror="this.style.display=\'none\'" style="height:1em"> ';
+                html += esc(entry.SeriesTitle);
+                html += '</strong>';
+                var checkedText = entry.LastCheckedAt
+                    ? 'Last checked ' + formatDate(entry.LastCheckedAt)
+                    : 'Not checked yet';
+                html += '<small>' + esc(PROVIDER_NAMES[entrySource] || entrySource) + ' · Added ' + formatDate(entry.AddedAt) + ' · ' + checkedText + '</small>';
+                html += '</div>';
+                html += '<div class="aw-watched-actions">';
+                html += '<button class="aw-btn aw-btn-secondary aw-btn-sm" onclick="window.AW.openWatchedSeries(\'' + encodeURIComponent(entry.SeriesUrl) + '\', \'' + escJs(entry.SeriesTitle) + '\', \'' + escJs(entrySource) + '\')" title="Open series"><i class="fa-solid fa-compass"></i></button>';
+                html += '<button class="aw-btn aw-btn-primary aw-btn-sm" onclick="window.AW.checkOneNow(\'' + escJs(String(entry.Id)) + '\')" title="Check for new episodes now"><i class="fa-solid fa-rotate-right"></i></button>';
+                html += '<button class="aw-btn aw-btn-danger aw-btn-sm" onclick="window.AW.removeWatchById(\'' + escJs(String(entry.Id)) + '\')" title="Remove from watch list"><i class="fa-solid fa-xmark"></i></button>';
+                html += '</div>';
+                html += '</div>';
+            });
+
+            html += '</div>';
+            container.innerHTML = html;
+        },
+
+        // Open a watched series in the Browse tab (the series detail lives there now)
+        openWatchedSeries: function (encodedUrl, title, source) {
+            this.currentSeriesUrl = decodeURIComponent(encodedUrl);
+            this.currentSeriesTitle = title;
+            this.currentSeriesSource = source || 'aniworld';
+            this.viewMode = 'series';
+            this.switchTab('browse');
+        },
+
+        checkAllNow: function () {
+            var btn = view.querySelector('#aw-watched-check-all');
+            if (btn) { btn.disabled = true; btn.innerHTML = '<i class="fa-solid fa-rotate-right"></i> Checking...'; }
+
+            ApiClient.fetch({
+                url: ApiClient.getUrl('AniWorld/Watched/CheckNow'),
+                type: 'POST',
+                contentType: 'application/json',
+                dataType: 'json',
+                data: JSON.stringify({})
+            }).then(function (result) {
+                Dashboard.alert('Check complete. Queued: ' + ((result && result.queued) || 0) + ', already downloaded: ' + ((result && result.skipped) || 0) + '.');
+                AW.loadWatched();
+            }).catch(function (err) {
+                Dashboard.alert('Check failed: ' + errMsg(err));
+                AW.loadWatched();
+            });
+        },
+
+        checkOneNow: function (watchId) {
+            ApiClient.fetch({
+                url: ApiClient.getUrl('AniWorld/Watched/CheckNow'),
+                type: 'POST',
+                contentType: 'application/json',
+                dataType: 'json',
+                data: JSON.stringify({ watchId: watchId })
+            }).then(function (result) {
+                Dashboard.alert(result && result.queued > 0
+                    ? result.queued + ' new episode(s) queued for download.'
+                    : 'No new episodes found.');
+                AW.loadWatched();
+            }).catch(function (err) {
+                Dashboard.alert('Check failed: ' + errMsg(err));
+            });
+        },
+
+        removeWatchById: function (watchId) {
+            ApiClient.fetch({
+                url: ApiClient.getUrl('AniWorld/Watched/' + watchId),
+                type: 'DELETE'
+            }).then(function () {
+                AW.watchedLoaded = false;
+                AW.loadWatched();
+            }).catch(function (err) {
+                Dashboard.alert('Could not remove: ' + errMsg(err));
+            });
+        },
+
+        updateWatchedBadge: function (count) {
+            if (count === undefined) {
+                ApiClient.fetch({
+                    url: ApiClient.getUrl('AniWorld/Watched'),
+                    type: 'GET',
+                    dataType: 'json'
+                }).then(function (list) {
+                    AW.updateWatchedBadge(list ? list.length : 0);
+                }).catch(function () {});
+                return;
+            }
+            var badge = view.querySelector('#aw-watched-badge');
+            if (badge) {
+                badge.textContent = count;
+                badge.style.display = count > 0 ? '' : 'none';
+            }
+        },
+
         goBack: function () {
             this.currentSeriesUrl = null;
             this.currentSeriesSource = null;
@@ -1250,6 +1470,9 @@ export default function (view, params) {
         AW.buildProviderControl();
         AW.showCurrentView();
     });
+
+    // Load initial watched badge count
+    AW.updateWatchedBadge();
 
     // Hide settings button when opened from sidebar (non-admin view)
     if (params && params.sidebar) {

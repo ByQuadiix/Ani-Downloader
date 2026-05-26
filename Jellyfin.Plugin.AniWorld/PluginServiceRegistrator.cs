@@ -52,6 +52,7 @@ public class PluginServiceRegistrator : IPluginServiceRegistrator
         serviceCollection.AddSingleton<MegaKinoService>();
         serviceCollection.AddSingleton<MoflixService>();
         serviceCollection.AddSingleton<DownloadHistoryService>();
+        serviceCollection.AddSingleton<WatchedSeriesService>();
         serviceCollection.AddSingleton<DownloadService>();
         serviceCollection.AddSingleton<IStreamExtractor, VoeExtractor>();
         serviceCollection.AddSingleton<IStreamExtractor, VidozaExtractor>();
