@@ -4,24 +4,24 @@
     "name": "AniWorld Downloader",
     "overview": "Download anime from aniworld.to directly within Jellyfin",
     "description": "Search, browse, and download anime from aniworld.to directly within Jellyfin. Supports VOE, Filemoon, Vidoza, and Vidmoly providers with German Dub, English Sub, and German Sub options.",
-    "owner": "SiroxCW",
+    "owner": "ByQuadiix",
     "category": "General",
     "versions": [
       {
-        "version": "1.7.0.0",
-        "changelog": "v1.7.0.0\n- Feature: New movie sources \u2014 Filmo (filmo.to), FilmPalast, MegaKino and Moflix\n- Feature: UI rework \u2014 single Browse tab with provider switching (AniWorld, SerienStream, Filmo, FilmPalast, MegaKino, Moflix) and a \"Search All\" that queries every source at once\n- Feature: Tabbed settings page \u2014 one tab per site plus a General tab\n- UI: Mobile-optimized layout; emoji replaced with bundled Font Awesome icons (no CDN, works offline)\n- Change: Default s.to base URL is now https://serienstream.to (still changeable in settings)\n- Fix: Search and Search All buttons now always the same width",
+        "version": "1.8.0.0",
+        "changelog": "v1.8.0.0\n- Feature: Jellyfin 12 WebUI Modern Layout support\n- Feature: Multi-Target navigation for non-admin users via File Transformation (Top Toolbar nav button, User Profile menu integration, Modern Mobile Drawer, and Classic Legacy sidebar fallback)\n- Feature: Direct URL hash routing support (#/aniworld)\n- Feature: Modernized modal styling with Material UI Z-index compatibility\n- Improvement: Hardened File Transformation integration with automatic cleanup and idempotent injection",
         "targetAbi": "10.11.0.0",
-        "sourceUrl": "https://github.com/SiroxCW/Jellyfin-AniWorld-Downloader/releases/download/v1.7.0.0/jellyfin-aniworld-downloader-v1.7.0.0.zip",
-        "checksum": "76f9c9dfb9665696c4b49ef7d599dfda",
-        "timestamp": "2026-09-30T12:11:42Z"
+        "sourceUrl": "https://github.com/ByQuadiix/Ani-Downloader/releases/download/v1.8.0.0/jellyfin-aniworld-downloader-v1.8.0.0.zip",
+        "checksum": "ab5e7298a5cba3e850e4d2e4ccd02004",
+        "timestamp": "2026-09-17T17:15:00Z"
       },
       {
-        "version": "1.6.1.0",
-        "changelog": "v1.6.1.0\n- Added language fallback. Thanks to Alexius25 on GitHub\n- Removed remaining dead HiAnime code\n- Removed: FlareSolverr integration. s.to has moved its provider redirector behind a Cloudflare Turnstile widget that activates per-IP for flagged egress addresses. FlareSolverr cannot solve embedded Turnstile widgets that require user interaction, so the integration was not actually helping affected users. If your server's IP is gated, route the plugin's outbound traffic through a clean proxy via the existing Proxy Server setting (SOCKS5 / HTTP supported).",
+        "version": "1.7.0.0",
+        "changelog": "v1.7.0.0\n- Feature: Watched series — mark any series to automatically download new episodes from its latest season. Uses global default settings (language, provider, path). New Watched tab in the plugin UI with Watch/Watching toggle per series, manual check-now button, and a Jellyfin scheduled task that runs every 6 hours.",
         "targetAbi": "10.11.0.0",
-        "sourceUrl": "https://github.com/SiroxCW/Jellyfin-AniWorld-Downloader/releases/download/v1.6.1.0/jellyfin-aniworld-downloader-v1.6.1.0.zip",
-        "checksum": "3400a811bb3a00ef9ee84f9f1c8a9937",
-        "timestamp": "2026-05-28T21:08:33Z"
+        "sourceUrl": "https://github.com/ByQuadiix/Ani-Downloader/releases/download/v1.7.0.0/jellyfin-aniworld-downloader-v1.7.0.0.zip",
+        "checksum": "1dc30e683042611d93b75757151b37b7",
+        "timestamp": "2026-05-26T13:00:00Z"
       },
       {
         "version": "1.6.0.0",

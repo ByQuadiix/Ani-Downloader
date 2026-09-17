@@ -10,6 +10,9 @@ packages/
 .idea/
 /build/
 /publish/
+release/
+release-tmp/
+*.zip
 
 # local development/test environment (not part of the plugin)
 dev/
