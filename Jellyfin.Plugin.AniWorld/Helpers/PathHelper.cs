@@ -19,18 +19,18 @@ public static class PathHelper
         RegexOptions.Compiled | RegexOptions.IgnoreCase);
 
     /// <summary>
-    /// Regex to extract movie number from a movie URL.
+    /// Regex to extract movie number from a movie URL (/filme/film-N or /staffel-0/episode-N).
     /// </summary>
     public static readonly Regex MovieFromUrl = new(
-        @"/filme/film-(?<num>\d+)",
+        @"(?:/filme/film-|/staffel-0/episode-)(?<num>\d+)",
         RegexOptions.Compiled | RegexOptions.IgnoreCase);
 
     /// <summary>
     /// Regex to extract the series slug from a URL.
-    /// Supports /anime/stream/{slug} (aniworld), /serie/{slug} (s.to), and /watch/{slug} (hianime).
+    /// Supports /anime/{slug} and legacy /anime/stream/{slug} (aniworld), /serie/{slug} (s.to), and /watch/{slug} (hianime).
     /// </summary>
     public static readonly Regex SeriesSlugFromUrl = new(
-        @"/(?:anime/stream|serie|watch)/(?<slug>[^/?\#]+)",
+        @"/(?:anime(?:/stream)?|serie|watch)/(?<slug>[^/?\#]+)",
         RegexOptions.Compiled | RegexOptions.IgnoreCase);
 
     /// <summary>
@@ -134,6 +134,15 @@ public static class PathHelper
             return Path.Combine(basePath, safeName, "Season 01", fileName);
         }
 
+        var movieMatch = MovieFromUrl.Match(episodeUrl);
+        if (movieMatch.Success)
+        {
+            var num = int.Parse(movieMatch.Groups["num"].Value);
+            var fileName = $"{safeName} - S00E{num:D2}.mkv";
+
+            return Path.Combine(basePath, safeName, "Specials", fileName);
+        }
+
         var seMatch = SeasonEpisodeFromUrl.Match(episodeUrl);
         if (seMatch.Success)
         {
@@ -143,15 +152,6 @@ public static class PathHelper
             var fileName = $"{safeName} - S{season:D2}E{episode:D2}.mkv";
 
             return Path.Combine(basePath, safeName, seasonFolder, fileName);
-        }
-
-        var movieMatch = MovieFromUrl.Match(episodeUrl);
-        if (movieMatch.Success)
-        {
-            var num = int.Parse(movieMatch.Groups["num"].Value);
-            var fileName = $"{safeName} - S00E{num:D2}.mkv";
-
-            return Path.Combine(basePath, safeName, "Specials", fileName);
         }
 
         // Fallback: use slug + timestamp
