@@ -16,6 +16,13 @@ public static class UrlValidator
         "filmo.to", "www.filmo.to",
         "filmpalast.to", "www.filmpalast.to",
         "moflix-stream.xyz", "www.moflix-stream.xyz",
+        "animekai.be", "www.animekai.be",
+    };
+
+    private static readonly string[] AllowedCoverCdnHosts =
+    {
+        "cdn.myanimelist.net",
+        "s4.anilist.co",
     };
 
     /// <summary>
@@ -43,14 +50,22 @@ public static class UrlValidator
         }
 
         // Validate scheme (HTTPS required, unless custom base URL uses HTTP)
-        var customBaseUrl = Plugin.Instance?.Configuration?.StoBaseUrl;
+        var customStoUrl = Plugin.Instance?.Configuration?.StoBaseUrl;
+        var customAnimeKaiUrl = Plugin.Instance?.Configuration?.AnimeKaiBaseUrl;
         var allowHttp = false;
-        string? customHost = null;
+        string? customStoHost = null;
+        string? customAnimeKaiHost = null;
 
-        if (!string.IsNullOrWhiteSpace(customBaseUrl) && Uri.TryCreate(customBaseUrl, UriKind.Absolute, out var customUri))
+        if (!string.IsNullOrWhiteSpace(customStoUrl) && Uri.TryCreate(customStoUrl, UriKind.Absolute, out var customStoUri))
         {
-            customHost = customUri.Host.ToLowerInvariant();
-            allowHttp = customUri.Scheme == Uri.UriSchemeHttp;
+            customStoHost = customStoUri.Host.ToLowerInvariant();
+            allowHttp |= customStoUri.Scheme == Uri.UriSchemeHttp;
+        }
+
+        if (!string.IsNullOrWhiteSpace(customAnimeKaiUrl) && Uri.TryCreate(customAnimeKaiUrl, UriKind.Absolute, out var customAkUri))
+        {
+            customAnimeKaiHost = customAkUri.Host.ToLowerInvariant();
+            allowHttp |= customAkUri.Scheme == Uri.UriSchemeHttp;
         }
 
         if (uri.Scheme != Uri.UriSchemeHttps && !(allowHttp && uri.Scheme == Uri.UriSchemeHttp))
@@ -74,10 +89,38 @@ public static class UrlValidator
             return true;
         }
 
-        // Also allow the custom s.to base URL host
-        if (customHost != null && host == customHost)
+        // Also allow custom configured base URL hosts
+        if ((customStoHost != null && host == customStoHost) ||
+            (customAnimeKaiHost != null && host == customAnimeKaiHost))
         {
             return true;
+        }
+
+        return false;
+    }
+
+    /// <summary>
+    /// Validates cover image URLs, allowing both streaming sites and known anime poster CDNs.
+    /// </summary>
+    public static bool IsValidCoverUrl(string url)
+    {
+        if (IsValidUrl(url))
+        {
+            return true;
+        }
+
+        if (!Uri.TryCreate(url, UriKind.Absolute, out var uri) || uri.Scheme != Uri.UriSchemeHttps)
+        {
+            return false;
+        }
+
+        var host = uri.Host.ToLowerInvariant();
+        foreach (var allowed in AllowedCoverCdnHosts)
+        {
+            if (host == allowed)
+            {
+                return true;
+            }
         }
 
         return false;
@@ -92,7 +135,7 @@ public static class UrlValidator
         {
             throw new ArgumentException(
                 "Invalid URL. Only https://aniworld.to, https://s.to, https://filmo.to, https://filmpalast.to, " +
-                "https://moflix-stream.xyz and MegaKino URLs are accepted.", paramName);
+                "https://moflix-stream.xyz, https://animekai.be and MegaKino URLs are accepted.", paramName);
         }
     }
 
@@ -125,6 +168,18 @@ public static class UrlValidator
             return "moflix";
         }
 
+        if (url.Contains("animekai.be", StringComparison.OrdinalIgnoreCase))
+        {
+            return "animekai";
+        }
+
+        string? customAnimeKaiHost = null;
+        var customAkUrl = Plugin.Instance?.Configuration?.AnimeKaiBaseUrl;
+        if (!string.IsNullOrWhiteSpace(customAkUrl) && Uri.TryCreate(customAkUrl, UriKind.Absolute, out var customAkUri))
+        {
+            customAnimeKaiHost = customAkUri.Host.ToLowerInvariant();
+        }
+
         // Get custom s.to host for matching
         string? customStoHost = null;
         var customBaseUrl = Plugin.Instance?.Configuration?.StoBaseUrl;
@@ -145,6 +200,11 @@ public static class UrlValidator
             if (MegaKinoHostPattern.IsMatch(host))
             {
                 return "megakino";
+            }
+
+            if (customAnimeKaiHost != null && host == customAnimeKaiHost)
+            {
+                return "animekai";
             }
         }
 

@@ -39,6 +39,8 @@ public class PluginServiceRegistrator : IPluginServiceRegistrator
             .ConfigurePrimaryHttpMessageHandler(ConfigureHandler);
         serviceCollection.AddHttpClient("MegaKino", c => c.Timeout = TimeSpan.FromSeconds(HttpClientTimeoutSeconds))
             .ConfigurePrimaryHttpMessageHandler(ConfigureHandler);
+        serviceCollection.AddHttpClient("AnimeKai", c => c.Timeout = TimeSpan.FromSeconds(HttpClientTimeoutSeconds))
+            .ConfigurePrimaryHttpMessageHandler(ConfigureHandler);
         // Moflix's JSON API sits behind Cloudflare and fingerprints non-browser TLS
         // clients, so it is served through curl-impersonate (a real Chrome
         // fingerprint) when the native library is available; otherwise it falls
@@ -51,6 +53,7 @@ public class PluginServiceRegistrator : IPluginServiceRegistrator
         serviceCollection.AddSingleton<FilmPalastService>();
         serviceCollection.AddSingleton<MegaKinoService>();
         serviceCollection.AddSingleton<MoflixService>();
+        serviceCollection.AddSingleton<AnimeKaiService>();
         serviceCollection.AddSingleton<DownloadHistoryService>();
         serviceCollection.AddSingleton<WatchedSeriesService>();
         serviceCollection.AddSingleton<DownloadService>();
@@ -60,6 +63,7 @@ public class PluginServiceRegistrator : IPluginServiceRegistrator
         serviceCollection.AddSingleton<IStreamExtractor, FilemoonExtractor>();
         serviceCollection.AddSingleton<IStreamExtractor, MegaKinoExtractor>();
         serviceCollection.AddSingleton<IStreamExtractor, MoflixClickExtractor>();
+        serviceCollection.AddSingleton<IStreamExtractor, MegaPlayExtractor>();
     }
 
     private static HttpMessageHandler ConfigureMoflixHandler(IServiceProvider services)

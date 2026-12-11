@@ -61,6 +61,12 @@ public class PluginConfiguration : BasePluginConfiguration
     public string StoBaseUrl { get; set; } = string.Empty;
 
     /// <summary>
+    /// Gets or sets a custom base URL for AnimeKai (e.g. "https://animekai.be").
+    /// Leave empty to use the default "https://animekai.be".
+    /// </summary>
+    public string AnimeKaiBaseUrl { get; set; } = string.Empty;
+
+    /// <summary>
     /// Gets or sets the dedicated download path for movies across all sources.
     /// Leave empty to use the normal per-site/per-language download paths.
     /// </summary>
@@ -138,6 +144,16 @@ public class PluginConfiguration : BasePluginConfiguration
     {
         Enabled = true,
         PreferredProvider = "MoflixClick",
+    };
+
+    /// <summary>
+    /// Gets or sets the AnimeKai (animekai.be) downloader configuration.
+    /// </summary>
+    public SiteDownloaderConfig AnimeKaiConfig { get; set; } = new()
+    {
+        Enabled = true,
+        PreferredLanguage = "2",
+        PreferredProvider = "MegaPlay",
     };
 
     // ── Legacy flat properties (backward compat / used as AniWorld defaults) ──
@@ -236,6 +252,7 @@ public class PluginConfiguration : BasePluginConfiguration
             "filmpalast" => FilmPalastConfig,
             "megakino" => MegaKinoConfig,
             "moflix" => MoflixConfig,
+            "animekai" => AnimeKaiConfig,
             _ => AniWorldConfig,
         };
     }

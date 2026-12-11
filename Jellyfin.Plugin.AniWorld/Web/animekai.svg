@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 210 52" width="210" height="52">
+  <rect x="2" y="6" width="40" height="40" rx="9" fill="#00a4dc"/>
+  <path d="M16 16 L32 26 L16 36 Z" fill="#ffffff"/>
+  <text x="50" y="34" font-family="Arial, Helvetica, sans-serif" font-size="25" font-weight="700" fill="#ffffff">Anime</text>
+  <text x="128" y="34" font-family="Arial, Helvetica, sans-serif" font-size="25" font-weight="700" fill="#00a4dc">Kai</text>
+</svg>

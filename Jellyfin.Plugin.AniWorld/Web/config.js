@@ -108,6 +108,17 @@ export default function (view, params) {
             view.querySelector('#selMoflixProvider').value = moflix.PreferredProvider || 'MoflixClick';
             view.querySelector('#selMoflixFallback').value = moflix.FallbackProvider || '';
 
+            // AnimeKai
+            var animeKai = config.AnimeKaiConfig || {};
+            var animeKaiFallback = animeKai.DownloadPath || '';
+            view.querySelector('#chkAnimeKaiEnabled').checked = animeKai.Enabled !== false;
+            view.querySelector('#txtAnimeKaiBaseUrl').value = config.AnimeKaiBaseUrl || '';
+            view.querySelector('#txtAnimeKaiPath2').value = animeKai.DownloadPath2 || animeKaiFallback;
+            view.querySelector('#txtAnimeKaiPath1').value = animeKai.DownloadPath1 || '';
+            view.querySelector('#selAnimeKaiLanguage').value = animeKai.PreferredLanguage || '2';
+            view.querySelector('#selAnimeKaiProvider').value = animeKai.PreferredProvider || 'MegaPlay';
+            view.querySelector('#selAnimeKaiFallback').value = animeKai.FallbackProvider || '';
+
             Dashboard.hideLoadingMsg();
         });
     }
@@ -195,6 +206,17 @@ export default function (view, params) {
             config.MoflixConfig.PreferredLanguage = view.querySelector('#selMoflixLanguage').value;
             config.MoflixConfig.PreferredProvider = view.querySelector('#selMoflixProvider').value;
             config.MoflixConfig.FallbackProvider = view.querySelector('#selMoflixFallback').value;
+
+            // AnimeKai
+            if (!config.AnimeKaiConfig) config.AnimeKaiConfig = {};
+            config.AnimeKaiConfig.Enabled = view.querySelector('#chkAnimeKaiEnabled').checked;
+            config.AnimeKaiBaseUrl = view.querySelector('#txtAnimeKaiBaseUrl').value.trim();
+            config.AnimeKaiConfig.DownloadPath2 = view.querySelector('#txtAnimeKaiPath2').value.trim();
+            config.AnimeKaiConfig.DownloadPath1 = view.querySelector('#txtAnimeKaiPath1').value.trim();
+            config.AnimeKaiConfig.DownloadPath = config.AnimeKaiConfig.DownloadPath2 || config.AnimeKaiConfig.DownloadPath1;
+            config.AnimeKaiConfig.PreferredLanguage = view.querySelector('#selAnimeKaiLanguage').value;
+            config.AnimeKaiConfig.PreferredProvider = view.querySelector('#selAnimeKaiProvider').value;
+            config.AnimeKaiConfig.FallbackProvider = view.querySelector('#selAnimeKaiFallback').value;
 
             ApiClient.updatePluginConfiguration(pluginId, config).then(function () {
                 Dashboard.processPluginConfigurationUpdateResult();

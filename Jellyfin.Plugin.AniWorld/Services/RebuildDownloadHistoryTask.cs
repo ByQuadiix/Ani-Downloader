@@ -257,7 +257,7 @@ public class RebuildDownloadHistoryTask : IScheduledTask
             }
         }
 
-        foreach (var source in new[] { "aniworld", "sto", "filmo", "filmpalast", "megakino", "moflix" })
+        foreach (var source in new[] { "aniworld", "sto", "filmo", "filmpalast", "megakino", "moflix", "animekai" })
         {
             var siteConfig = config.GetSiteConfig(source);
 

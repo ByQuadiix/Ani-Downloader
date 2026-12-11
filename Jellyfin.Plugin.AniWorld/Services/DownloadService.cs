@@ -4,6 +4,8 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
+using System.Net.Http;
+using System.Text;
 using System.Text.Json.Serialization;
 using System.Text.RegularExpressions;
 using System.Threading;
@@ -31,8 +33,10 @@ public class DownloadService
     private readonly AniWorldService _aniWorldService;
     private readonly StoService _stoService;
     private readonly FilmoService _filmoService;
+    private readonly AnimeKaiService _animeKaiService;
     private readonly DownloadHistoryService _historyService;
     private readonly IEnumerable<IStreamExtractor> _extractors;
+    private readonly IHttpClientFactory _httpClientFactory;
     private readonly IMediaEncoder _mediaEncoder;
     private readonly ILibraryMonitor _libraryMonitor;
     private readonly ILogger<DownloadService> _logger;
@@ -53,8 +57,10 @@ public class DownloadService
         AniWorldService aniWorldService,
         StoService stoService,
         FilmoService filmoService,
+        AnimeKaiService animeKaiService,
         DownloadHistoryService historyService,
         IEnumerable<IStreamExtractor> extractors,
+        IHttpClientFactory httpClientFactory,
         IMediaEncoder mediaEncoder,
         ILibraryMonitor libraryMonitor,
         ILogger<DownloadService> logger)
@@ -62,8 +68,10 @@ public class DownloadService
         _aniWorldService = aniWorldService;
         _stoService = stoService;
         _filmoService = filmoService;
+        _animeKaiService = animeKaiService;
         _historyService = historyService;
         _extractors = extractors;
+        _httpClientFactory = httpClientFactory;
         _mediaEncoder = mediaEncoder;
         _libraryMonitor = libraryMonitor;
         _logger = logger;
@@ -133,6 +141,11 @@ public class DownloadService
         if (string.Equals(source, "filmo", StringComparison.OrdinalIgnoreCase))
         {
             return _filmoService;
+        }
+
+        if (string.Equals(source, "animekai", StringComparison.OrdinalIgnoreCase))
+        {
+            return _animeKaiService;
         }
 
         return _aniWorldService;
@@ -565,20 +578,31 @@ public class DownloadService
 
         task.Status = DownloadStatus.Extracting;
         _historyService.UpdateDownload(task);
-        var streamUrl = await extractor.GetDirectLinkAsync(embedUrl, token).ConfigureAwait(false);
+        StreamExtractionResult? extraction;
+        if (extractor is IRichStreamExtractor richExtractor)
+        {
+            extraction = await richExtractor.ExtractStreamAsync(embedUrl, token).ConfigureAwait(false);
+        }
+        else
+        {
+            var directLink = await extractor.GetDirectLinkAsync(embedUrl, token).ConfigureAwait(false);
+            extraction = string.IsNullOrEmpty(directLink) ? null : new StreamExtractionResult { StreamUrl = directLink };
+        }
 
-        if (string.IsNullOrEmpty(streamUrl))
+        if (extraction == null || string.IsNullOrEmpty(extraction.StreamUrl))
         {
             throw new InvalidOperationException("Failed to extract stream URL from provider");
         }
 
-        // Validate the extracted stream URL is a real HTTP(S) URL
-        if (!Uri.TryCreate(streamUrl, UriKind.Absolute, out var streamUri) ||
-            (streamUri.Scheme != Uri.UriSchemeHttp && streamUri.Scheme != Uri.UriSchemeHttps))
+        // Validate the extracted stream URL(s) are real HTTP(S) URLs
+        if (!IsHttpUrl(extraction.StreamUrl) ||
+            (extraction.AudioUrl != null && !IsHttpUrl(extraction.AudioUrl)) ||
+            (extraction.SubtitleUrl != null && !IsHttpUrl(extraction.SubtitleUrl)))
         {
             throw new InvalidOperationException("Extracted stream URL is not a valid HTTP(S) URL");
         }
 
+        var streamUrl = extraction.StreamUrl;
         _logger.LogInformation("Stream URL: {StreamUrl}", streamUrl);
 
         token.ThrowIfCancellationRequested();
@@ -594,9 +618,15 @@ public class DownloadService
             Directory.CreateDirectory(dir);
         }
 
-        await DownloadWithFfmpegAsync(task, token).ConfigureAwait(false);
+        await DownloadWithFfmpegAsync(task, extraction, token).ConfigureAwait(false);
 
         VerifyDownloadedFile(task, token);
+    }
+
+    private static bool IsHttpUrl(string url)
+    {
+        return Uri.TryCreate(url, UriKind.Absolute, out var uri) &&
+               (uri.Scheme == Uri.UriSchemeHttp || uri.Scheme == Uri.UriSchemeHttps);
     }
 
     /// <summary>
@@ -764,7 +794,7 @@ public class DownloadService
                 return null;
             }
 
-            var providerPriority = new[] { "VOE", "Filemoon", "Vidmoly", "Vidoza" };
+            var providerPriority = new[] { "VOE", "Filemoon", "Vidmoly", "Vidoza", "MegaPlay" };
             var extractorNames = _extractors.Select(e => e.ProviderName).ToHashSet(StringComparer.OrdinalIgnoreCase);
 
             foreach (var prov in providerPriority)
@@ -876,6 +906,16 @@ public class DownloadService
             {
                 "1" => "German Dub",
                 "2" => "English Dub",
+                _ => langKey,
+            };
+        }
+
+        if (string.Equals(source, "animekai", StringComparison.OrdinalIgnoreCase))
+        {
+            return langKey switch
+            {
+                "1" => "English Dub",
+                "2" => "English Sub",
                 _ => langKey,
             };
         }
@@ -1025,6 +1065,7 @@ public class DownloadService
     /// </summary>
     private async Task DownloadWithFfmpegAsync(
         DownloadTask task,
+        StreamExtractionResult extraction,
         CancellationToken cancellationToken)
     {
         var ffmpegPath = FindFfmpeg();
@@ -1033,102 +1074,273 @@ public class DownloadService
             throw new InvalidOperationException("ffmpeg not found. Please ensure ffmpeg is installed.");
         }
 
-        // Use ProcessStartInfo.ArgumentList for safe argument passing (no shell quoting issues).
-        // This prevents argument injection via crafted stream URLs or file paths.
-        var startInfo = new ProcessStartInfo
+        string? tempSubtitlePath = null;
+        if (!string.IsNullOrEmpty(extraction.SubtitleUrl))
         {
-            FileName = ffmpegPath,
-            RedirectStandardOutput = true,
-            RedirectStandardError = true,
-            UseShellExecute = false,
-            CreateNoWindow = true,
-        };
-
-        startInfo.ArgumentList.Add("-reconnect");
-        startInfo.ArgumentList.Add("1");
-        startInfo.ArgumentList.Add("-reconnect_streamed");
-        startInfo.ArgumentList.Add("1");
-        startInfo.ArgumentList.Add("-reconnect_delay_max");
-        startInfo.ArgumentList.Add("5");
-
-        startInfo.ArgumentList.Add("-i");
-        startInfo.ArgumentList.Add(task.StreamUrl!);
-        startInfo.ArgumentList.Add("-c");
-        startInfo.ArgumentList.Add("copy");
-        startInfo.ArgumentList.Add("-bsf:a");
-        startInfo.ArgumentList.Add("aac_adtstoasc");
-        startInfo.ArgumentList.Add("-y");
-        startInfo.ArgumentList.Add(task.OutputPath);
-
-        // Pass proxy to ffmpeg via the http_proxy environment variable
-        var proxyUrl = Plugin.Instance?.Configuration?.ProxyUrl;
-        if (!string.IsNullOrWhiteSpace(proxyUrl))
-        {
-            startInfo.Environment["http_proxy"] = proxyUrl;
-            startInfo.Environment["HTTP_PROXY"] = proxyUrl;
+            tempSubtitlePath = await TryDownloadSubtitleAsync(extraction, cancellationToken).ConfigureAwait(false);
         }
-
-        _logger.LogDebug("Running ffmpeg for: {Url} -> {Path}", task.StreamUrl, task.OutputPath);
-
-        using var process = new Process { StartInfo = startInfo };
-        process.Start();
-
-        var progressPattern = new Regex(@"time=(?<time>\d+:\d+:\d+\.\d+)", RegexOptions.Compiled);
-        var durationPattern = new Regex(@"Duration:\s*(?<dur>\d+:\d+:\d+\.\d+)", RegexOptions.Compiled);
-        var sizePattern = new Regex(@"size=\s*(?<size>\d+)kB", RegexOptions.Compiled);
-        TimeSpan? totalDuration = null;
-
-        var stderrTask = Task.Run(async () =>
-        {
-            while (!process.StandardError.EndOfStream)
-            {
-                var line = await process.StandardError.ReadLineAsync(cancellationToken).ConfigureAwait(false);
-                if (line == null) continue;
-
-                if (totalDuration == null)
-                {
-                    var durMatch = durationPattern.Match(line);
-                    if (durMatch.Success && TimeSpan.TryParse(durMatch.Groups["dur"].Value, out var dur))
-                    {
-                        totalDuration = dur;
-                    }
-                }
-
-                var timeMatch = progressPattern.Match(line);
-                if (timeMatch.Success && TimeSpan.TryParse(timeMatch.Groups["time"].Value, out var currentTime))
-                {
-                    if (totalDuration.HasValue && totalDuration.Value.TotalSeconds > 0)
-                    {
-                        task.Progress = Math.Min(99, (int)(currentTime.TotalSeconds / totalDuration.Value.TotalSeconds * 100));
-                    }
-                }
-
-                var sizeMatch = sizePattern.Match(line);
-                if (sizeMatch.Success && long.TryParse(sizeMatch.Groups["size"].Value, out var sizeKb))
-                {
-                    task.FileSizeBytes = sizeKb * 1024;
-                }
-            }
-        }, cancellationToken);
 
         try
         {
-            await process.WaitForExitAsync(cancellationToken).ConfigureAwait(false);
-            await stderrTask.ConfigureAwait(false);
-        }
-        catch (OperationCanceledException)
-        {
-            if (!process.HasExited)
+            // Use ProcessStartInfo.ArgumentList for safe argument passing (no shell quoting issues).
+            // This prevents argument injection via crafted stream URLs or file paths.
+            var startInfo = new ProcessStartInfo
             {
-                process.Kill(entireProcessTree: true);
+                FileName = ffmpegPath,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+                UseShellExecute = false,
+                CreateNoWindow = true,
+            };
+
+            AddHttpInputOptions(startInfo.ArgumentList, extraction);
+            startInfo.ArgumentList.Add("-i");
+            startInfo.ArgumentList.Add(extraction.StreamUrl);
+
+            var hasSeparateAudio = !string.IsNullOrEmpty(extraction.AudioUrl);
+            if (hasSeparateAudio)
+            {
+                AddHttpInputOptions(startInfo.ArgumentList, extraction);
+                startInfo.ArgumentList.Add("-i");
+                startInfo.ArgumentList.Add(extraction.AudioUrl!);
             }
 
-            throw;
+            var hasSubtitle = !string.IsNullOrEmpty(tempSubtitlePath);
+            if (hasSubtitle)
+            {
+                startInfo.ArgumentList.Add("-i");
+                startInfo.ArgumentList.Add(tempSubtitlePath!);
+            }
+
+            if (hasSeparateAudio)
+            {
+                startInfo.ArgumentList.Add("-map");
+                startInfo.ArgumentList.Add("0:v:0");
+                startInfo.ArgumentList.Add("-map");
+                startInfo.ArgumentList.Add("1:a:0");
+                if (hasSubtitle)
+                {
+                    startInfo.ArgumentList.Add("-map");
+                    startInfo.ArgumentList.Add("2:s:0");
+                }
+            }
+            else if (hasSubtitle)
+            {
+                startInfo.ArgumentList.Add("-map");
+                startInfo.ArgumentList.Add("0:v:0");
+                startInfo.ArgumentList.Add("-map");
+                startInfo.ArgumentList.Add("0:a:0?");
+                startInfo.ArgumentList.Add("-map");
+                startInfo.ArgumentList.Add("1:s:0");
+            }
+
+            if (hasSeparateAudio || hasSubtitle)
+            {
+                startInfo.ArgumentList.Add("-c:v");
+                startInfo.ArgumentList.Add("copy");
+                startInfo.ArgumentList.Add("-c:a");
+                startInfo.ArgumentList.Add("copy");
+            }
+            else
+            {
+                startInfo.ArgumentList.Add("-c");
+                startInfo.ArgumentList.Add("copy");
+            }
+
+            startInfo.ArgumentList.Add("-bsf:a");
+            startInfo.ArgumentList.Add("aac_adtstoasc");
+
+            if (hasSubtitle)
+            {
+                startInfo.ArgumentList.Add("-c:s");
+                startInfo.ArgumentList.Add("srt");
+                if (!string.IsNullOrEmpty(extraction.SubtitleLanguage))
+                {
+                    startInfo.ArgumentList.Add("-metadata:s:s:0");
+                    startInfo.ArgumentList.Add($"language={extraction.SubtitleLanguage}");
+                }
+
+                startInfo.ArgumentList.Add("-disposition:s:0");
+                startInfo.ArgumentList.Add("default");
+            }
+
+            if (!string.IsNullOrEmpty(extraction.AudioLanguage))
+            {
+                startInfo.ArgumentList.Add("-metadata:s:a:0");
+                startInfo.ArgumentList.Add($"language={extraction.AudioLanguage}");
+            }
+
+            startInfo.ArgumentList.Add("-y");
+            startInfo.ArgumentList.Add(task.OutputPath);
+
+            // Pass proxy to ffmpeg via the http_proxy environment variable
+            var proxyUrl = Plugin.Instance?.Configuration?.ProxyUrl;
+            if (!string.IsNullOrWhiteSpace(proxyUrl))
+            {
+                startInfo.Environment["http_proxy"] = proxyUrl;
+                startInfo.Environment["HTTP_PROXY"] = proxyUrl;
+            }
+
+            _logger.LogDebug("Running ffmpeg for: {Url} -> {Path}", extraction.StreamUrl, task.OutputPath);
+
+            using var process = new Process { StartInfo = startInfo };
+            process.Start();
+
+            var progressPattern = new Regex(@"time=(?<time>\d+:\d+:\d+\.\d+)", RegexOptions.Compiled);
+            var durationPattern = new Regex(@"Duration:\s*(?<dur>\d+:\d+:\d+\.\d+)", RegexOptions.Compiled);
+            var sizePattern = new Regex(@"size=\s*(?<size>\d+)kB", RegexOptions.Compiled);
+            TimeSpan? totalDuration = null;
+
+            var stderrTask = Task.Run(async () =>
+            {
+                while (!process.StandardError.EndOfStream)
+                {
+                    var line = await process.StandardError.ReadLineAsync(cancellationToken).ConfigureAwait(false);
+                    if (line == null) continue;
+
+                    if (totalDuration == null)
+                    {
+                        var durMatch = durationPattern.Match(line);
+                        if (durMatch.Success && TimeSpan.TryParse(durMatch.Groups["dur"].Value, out var dur))
+                        {
+                            totalDuration = dur;
+                        }
+                    }
+
+                    var timeMatch = progressPattern.Match(line);
+                    if (timeMatch.Success && TimeSpan.TryParse(timeMatch.Groups["time"].Value, out var currentTime))
+                    {
+                        if (totalDuration.HasValue && totalDuration.Value.TotalSeconds > 0)
+                        {
+                            task.Progress = Math.Min(99, (int)(currentTime.TotalSeconds / totalDuration.Value.TotalSeconds * 100));
+                        }
+                    }
+
+                    var sizeMatch = sizePattern.Match(line);
+                    if (sizeMatch.Success && long.TryParse(sizeMatch.Groups["size"].Value, out var sizeKb))
+                    {
+                        task.FileSizeBytes = sizeKb * 1024;
+                    }
+                }
+            }, cancellationToken);
+
+            try
+            {
+                await process.WaitForExitAsync(cancellationToken).ConfigureAwait(false);
+                await stderrTask.ConfigureAwait(false);
+            }
+            catch (OperationCanceledException)
+            {
+                if (!process.HasExited)
+                {
+                    process.Kill(entireProcessTree: true);
+                }
+
+                throw;
+            }
+
+            if (process.ExitCode != 0)
+            {
+                throw new InvalidOperationException($"ffmpeg exited with code {process.ExitCode}");
+            }
+        }
+        finally
+        {
+            if (!string.IsNullOrEmpty(tempSubtitlePath) && File.Exists(tempSubtitlePath))
+            {
+                try
+                {
+                    File.Delete(tempSubtitlePath);
+                }
+                catch (Exception ex)
+                {
+                    _logger.LogDebug(ex, "Failed to delete temporary subtitle file: {Path}", tempSubtitlePath);
+                }
+            }
+        }
+    }
+
+    private static void AddHttpInputOptions(IList<string> args, StreamExtractionResult extraction)
+    {
+        args.Add("-reconnect");
+        args.Add("1");
+        args.Add("-reconnect_streamed");
+        args.Add("1");
+        args.Add("-reconnect_delay_max");
+        args.Add("5");
+
+        if (extraction.AllowAllHlsExtensions)
+        {
+            args.Add("-allowed_extensions");
+            args.Add("ALL");
         }
 
-        if (process.ExitCode != 0)
+        if (!string.IsNullOrEmpty(extraction.UserAgent))
         {
-            throw new InvalidOperationException($"ffmpeg exited with code {process.ExitCode}");
+            args.Add("-user_agent");
+            args.Add(extraction.UserAgent);
+        }
+
+        var headers = new StringBuilder();
+        if (!string.IsNullOrEmpty(extraction.Referer))
+        {
+            headers.Append("Referer: ").Append(extraction.Referer).Append("\r\n");
+        }
+
+        if (!string.IsNullOrEmpty(extraction.Origin))
+        {
+            headers.Append("Origin: ").Append(extraction.Origin).Append("\r\n");
+        }
+
+        if (headers.Length > 0)
+        {
+            args.Add("-headers");
+            args.Add(headers.ToString());
+        }
+    }
+
+    private async Task<string?> TryDownloadSubtitleAsync(StreamExtractionResult extraction, CancellationToken cancellationToken)
+    {
+        try
+        {
+            var client = _httpClientFactory.CreateClient("AnimeKai");
+            using var req = new HttpRequestMessage(HttpMethod.Get, extraction.SubtitleUrl);
+            if (!string.IsNullOrEmpty(extraction.UserAgent))
+            {
+                req.Headers.UserAgent.ParseAdd(extraction.UserAgent);
+            }
+
+            if (!string.IsNullOrEmpty(extraction.Referer))
+            {
+                req.Headers.Add("Referer", extraction.Referer);
+            }
+
+            if (!string.IsNullOrEmpty(extraction.Origin))
+            {
+                req.Headers.Add("Origin", extraction.Origin);
+            }
+
+            using var resp = await client.SendAsync(req, cancellationToken).ConfigureAwait(false);
+            if (!resp.IsSuccessStatusCode)
+            {
+                _logger.LogWarning("Subtitle download returned HTTP {Status} for {Url}", (int)resp.StatusCode, extraction.SubtitleUrl);
+                return null;
+            }
+
+            var content = await resp.Content.ReadAsByteArrayAsync(cancellationToken).ConfigureAwait(false);
+            if (content.Length == 0)
+            {
+                return null;
+            }
+
+            var tempPath = Path.Combine(Path.GetTempPath(), $"aniworld_sub_{Guid.NewGuid():N}.vtt");
+            await File.WriteAllBytesAsync(tempPath, content, cancellationToken).ConfigureAwait(false);
+            return tempPath;
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Failed to download subtitle from {Url}; continuing without subtitles", extraction.SubtitleUrl);
+            return null;
         }
     }
 

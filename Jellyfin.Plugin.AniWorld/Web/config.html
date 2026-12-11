@@ -88,6 +88,9 @@
                     <button type="button" class="awcfg-tab" role="tab" data-pane="moflix" aria-selected="false">
                         <i class="fa-solid fa-play" aria-hidden="true"></i><span>Moflix</span>
                     </button>
+                    <button type="button" class="awcfg-tab" role="tab" data-pane="animekai" aria-selected="false">
+                        <i class="fa-solid fa-dragon" aria-hidden="true"></i><span>AnimeKai</span>
+                    </button>
                 </div>
 
                 <form id="AniWorldConfigForm">
@@ -641,6 +644,88 @@
                             <select is="emby-select" id="selMoflixFallback">
                                 <option value="">None (no fallback)</option>
                                 <option value="MoflixClick">MoflixClick</option>
+                                <option value="VOE">VOE</option>
+                                <option value="Filemoon">Filemoon</option>
+                                <option value="Vidmoly">Vidmoly</option>
+                                <option value="Vidoza">Vidoza</option>
+                            </select>
+                            <div class="fieldDescription">
+                                If all retries with the preferred provider fail, the download will be retried
+                                with this provider.
+                            </div>
+                        </div>
+                    </div>
+                    </section>
+
+                    <!-- AnimeKai (animekai.be) -->
+                    <section class="awcfg-pane" data-pane="animekai" role="tabpanel" aria-label="AnimeKai" hidden>
+                    <div class="verticalSection">
+                        <h3 class="sectionTitle">AnimeKai (animekai.be)</h3>
+
+                        <div class="checkboxContainer checkboxContainer-withDescription">
+                            <label>
+                                <input is="emby-checkbox" type="checkbox" id="chkAnimeKaiEnabled" />
+                                <span>Enable AnimeKai Downloader</span>
+                            </label>
+                            <div class="fieldDescription checkboxFieldDescription">
+                                Enable searching and downloading anime from AnimeKai (English Sub &amp; English Dub).
+                            </div>
+                        </div>
+
+                        <div class="inputContainer">
+                            <label class="inputLabel" for="txtAnimeKaiBaseUrl">Custom Base URL</label>
+                            <input is="emby-input" type="text" id="txtAnimeKaiBaseUrl"
+                                   placeholder="https://animekai.be" />
+                            <div class="fieldDescription">
+                                Override the AnimeKai base URL if the domain changes. Leave empty to use the default (https://animekai.be).
+                            </div>
+                        </div>
+
+                        <div class="inputContainer">
+                            <label class="inputLabel" for="txtAnimeKaiPath2">Download Path (English Sub)</label>
+                            <input is="emby-input" type="text" id="txtAnimeKaiPath2"
+                                   placeholder="/media/anime" />
+                            <div class="fieldDescription">
+                                Base directory for English Sub downloads. Files will be organized as:
+                                <code>Path/SeriesName/Season 01/SeriesName - S01EXX.mkv</code>
+                            </div>
+                        </div>
+
+                        <div class="inputContainer">
+                            <label class="inputLabel" for="txtAnimeKaiPath1">Download Path (English Dub)</label>
+                            <input is="emby-input" type="text" id="txtAnimeKaiPath1"
+                                   placeholder="/media/anime" />
+                            <div class="fieldDescription">
+                                Base directory for English Dub downloads. Leave empty to use the English Sub path.
+                            </div>
+                        </div>
+
+                        <div class="inputContainer">
+                            <label class="inputLabel" for="selAnimeKaiLanguage">Preferred Language</label>
+                            <select is="emby-select" id="selAnimeKaiLanguage">
+                                <option value="2">English Sub (Eng Sub)</option>
+                                <option value="1">English Dub (English)</option>
+                            </select>
+                            <div class="fieldDescription">Default language for AnimeKai downloads.</div>
+                        </div>
+
+                        <div class="inputContainer">
+                            <label class="inputLabel" for="selAnimeKaiProvider">Preferred Provider</label>
+                            <select is="emby-select" id="selAnimeKaiProvider">
+                                <option value="MegaPlay">MegaPlay (recommended)</option>
+                                <option value="VOE">VOE</option>
+                                <option value="Filemoon">Filemoon</option>
+                                <option value="Vidmoly">Vidmoly</option>
+                                <option value="Vidoza">Vidoza</option>
+                            </select>
+                            <div class="fieldDescription">Default streaming provider for AnimeKai.</div>
+                        </div>
+
+                        <div class="inputContainer">
+                            <label class="inputLabel" for="selAnimeKaiFallback">Fallback Provider</label>
+                            <select is="emby-select" id="selAnimeKaiFallback">
+                                <option value="">None (no fallback)</option>
+                                <option value="MegaPlay">MegaPlay</option>
                                 <option value="VOE">VOE</option>
                                 <option value="Filemoon">Filemoon</option>
                                 <option value="Vidmoly">Vidmoly</option>

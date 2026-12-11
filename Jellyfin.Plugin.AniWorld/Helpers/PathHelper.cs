@@ -73,6 +73,20 @@ public static class PathHelper
         RegexOptions.Compiled | RegexOptions.IgnoreCase);
 
     /// <summary>
+    /// Regex to extract the episode number from an AnimeKai URL (/watch/{slug}/ep-{N}).
+    /// </summary>
+    public static readonly Regex AnimeKaiEpisodeFromUrl = new(
+        @"/watch/[^/?#]+/ep-(?<episode>\d+)",
+        RegexOptions.Compiled | RegexOptions.IgnoreCase);
+
+    /// <summary>
+    /// Regex to match an AnimeKai movie marker (#akmovie).
+    /// </summary>
+    public static readonly Regex AnimeKaiMovieFromUrl = new(
+        @"#akmovie$",
+        RegexOptions.Compiled | RegexOptions.IgnoreCase);
+
+    /// <summary>
     /// Matches the placeholder name of an aniworld/s.to film whose title is not known yet
     /// ("{Series} - Film {NN}").
     /// </summary>
@@ -86,7 +100,7 @@ public static class PathHelper
     /// and /movies/{slug} (filmo.to).
     /// </summary>
     public static readonly Regex SeriesSlugFromUrl = new(
-        @"/(?:anime(?:/stream)?|serie|movies)/(?<slug>[^/?\#]+)",
+        @"/(?:anime(?:/stream)?|serie|movies|watch)/(?<slug>[^/?\#]+)",
         RegexOptions.Compiled | RegexOptions.IgnoreCase);
 
     /// <summary>
@@ -106,7 +120,8 @@ public static class PathHelper
         return FilmoMovieFromUrl.IsMatch(url)
             || FilmpalastMovieFromUrl.IsMatch(url)
             || MegaKinoMovieFromUrl.IsMatch(url)
-            || MoflixMovieFromUrl.IsMatch(url);
+            || MoflixMovieFromUrl.IsMatch(url)
+            || AnimeKaiMovieFromUrl.IsMatch(url);
     }
 
     /// <summary>
@@ -157,6 +172,17 @@ public static class PathHelper
         if (megaKinoMatch.Success)
         {
             return (1, int.Parse(megaKinoMatch.Groups["episode"].Value));
+        }
+
+        if (AnimeKaiMovieFromUrl.IsMatch(url))
+        {
+            return (0, 0);
+        }
+
+        var animeKaiMatch = AnimeKaiEpisodeFromUrl.Match(url);
+        if (animeKaiMatch.Success)
+        {
+            return (1, int.Parse(animeKaiMatch.Groups["episode"].Value));
         }
 
         var movieMatch = MovieFromUrl.Match(url);
@@ -229,10 +255,20 @@ public static class PathHelper
             return Path.Combine(basePath, safeName, "Season 01", fileName);
         }
 
-        // Movies on filmo.to / filmpalast.to / megakino / moflix
+        // Movies on filmo.to / filmpalast.to / megakino / moflix / animekai
         if (IsMovieSiteUrl(episodeUrl))
         {
             return BuildMoviePath(basePath, safeName, ".mkv");
+        }
+
+        // AnimeKai series episodes: /watch/{slug}/ep-{n} (always season 1 per watch entry)
+        var animeKaiMatch = AnimeKaiEpisodeFromUrl.Match(episodeUrl);
+        if (animeKaiMatch.Success)
+        {
+            var episode = int.Parse(animeKaiMatch.Groups["episode"].Value);
+            var fileName = $"{safeName} - S01E{episode:D2}.mkv";
+
+            return Path.Combine(basePath, safeName, "Season 01", fileName);
         }
 
         // Fallback: use slug + timestamp

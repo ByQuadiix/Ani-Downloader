@@ -79,6 +79,9 @@ export default function (view, params) {
 
     // Language names per source (plain text)
     function getLangNames(source) {
+        if (source === 'animekai') {
+            return { '1': 'English Dub', '2': 'English Sub' };
+        }
         if (isDubSource(source)) {
             return { '1': 'German Dub', '2': 'English Dub' };
         }
@@ -96,6 +99,11 @@ export default function (view, params) {
     // Build language options HTML for season bar
     function getLangOptionsHtml(source) {
         var html = '<option value="">\uD83C\uDF10 Use Settings Default</option>';
+        if (source === 'animekai') {
+            html += '<option value="2">\uD83C\uDDEC\uD83C\uDDE7 English Sub</option>';
+            html += '<option value="1">\uD83C\uDDEC\uD83C\uDDE7 English Dub</option>';
+            return html;
+        }
         html += '<option value="1">\uD83C\uDDE9\uD83C\uDDEA German Dub</option>';
         if (isDubSource(source)) {
             html += '<option value="2">\uD83C\uDDEC\uD83C\uDDE7 English Dub</option>';
@@ -134,7 +142,8 @@ export default function (view, params) {
         filmo: 'Filmo',
         filmpalast: 'FilmPalast',
         megakino: 'MegaKino',
-        moflix: 'Moflix'
+        moflix: 'Moflix',
+        animekai: 'AnimeKai'
     };
 
     var AW = {
@@ -154,7 +163,7 @@ export default function (view, params) {
         aniWorldOnlyGerman: false,
 
         // ── Browse / provider state ──
-        enabledSources: { aniworld: true, sto: false, filmo: false, filmpalast: false, megakino: false, moflix: false },
+        enabledSources: { aniworld: true, sto: false, filmo: false, filmpalast: false, megakino: false, moflix: false, animekai: false },
         currentProvider: 'aniworld',
         viewMode: 'browse',         // 'browse' | 'search' | 'series'
         providerBrowse: {},         // { [source]: { new: BrowseItem[], popular: BrowseItem[] } }
@@ -200,7 +209,8 @@ export default function (view, params) {
             filmo: { new: 'New Movies', popular: 'Popular Movies' },
             filmpalast: { new: 'New Movies', popular: 'Popular Movies' },
             megakino: { new: 'New Titles', popular: 'Popular Titles' },
-            moflix: { new: 'New Titles', popular: 'Popular Titles' }
+            moflix: { new: 'New Titles', popular: 'Popular Titles' },
+            animekai: { new: 'New Animes', popular: 'Popular Animes' }
         },
 
         // Render the provider buttons (only the enabled ones) and position the sliding thumb
@@ -208,7 +218,7 @@ export default function (view, params) {
             var track = view.querySelector('#aw-provider-track');
             if (!track) return;
 
-            var enabled = ['aniworld', 'sto', 'filmo', 'filmpalast', 'megakino', 'moflix'].filter(function (s) { return AW.enabledSources[s]; });
+            var enabled = ['aniworld', 'sto', 'filmo', 'filmpalast', 'megakino', 'moflix', 'animekai'].filter(function (s) { return AW.enabledSources[s]; });
             if (enabled.length === 0) enabled = ['aniworld'];
 
             // If the current provider got disabled in the settings, fall back to the first enabled one
@@ -537,7 +547,8 @@ export default function (view, params) {
                 html += '<div class="aw-series-actions">';
                 html += '<select id="aw-season-select" class="aw-season-select" title="Select season" onchange="window.AW.loadSeason(this.value)">';
                 series.Seasons.forEach(function (season) {
-                    html += '<option value="' + encodeURIComponent(season.Url) + '">Season ' + esc(String(season.Number)) + '</option>';
+                    var label = season.Number === 0 ? '\uD83C\uDFAC Movie' : 'Season ' + esc(String(season.Number));
+                    html += '<option value="' + encodeURIComponent(season.Url) + '">' + label + '</option>';
                 });
                 if (series.MoviesUrl) {
                     html += '<option value="' + encodeURIComponent(series.MoviesUrl) + '">\uD83C\uDFAC Movies</option>';
@@ -1215,7 +1226,7 @@ export default function (view, params) {
 
         // ── Watched series ──
         // Only series providers have a "latest season" to watch; movie providers are skipped.
-        WATCHABLE_SOURCES: ['aniworld', 'sto'],
+        WATCHABLE_SOURCES: ['aniworld', 'sto', 'animekai'],
 
         checkWatchStatus: function (seriesUrl, seriesTitle) {
             var container = view.querySelector('#aw-watch-action');
@@ -1461,7 +1472,8 @@ export default function (view, params) {
             filmo: sources.filmo === true,
             filmpalast: sources.filmpalast === true,
             megakino: sources.megakino === true,
-            moflix: sources.moflix === true
+            moflix: sources.moflix === true,
+            animekai: sources.animekai !== false
         };
         AW.buildProviderControl();
         AW.showCurrentView();
