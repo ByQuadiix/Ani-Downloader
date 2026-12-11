@@ -5,6 +5,7 @@ using System.Net.Http;
 using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
+using Jellyfin.Plugin.AniWorld.Extractors;
 using Microsoft.Extensions.Logging;
 
 namespace Jellyfin.Plugin.AniWorld.Services;
@@ -82,12 +83,18 @@ public class AnimeKaiService : StreamingSiteService
         @"^Episode\s+\d+$",
         RegexOptions.IgnoreCase | RegexOptions.Compiled);
 
+    private readonly MegaPlayExtractor? _megaPlayExtractor;
+
     /// <summary>
     /// Initializes a new instance of the <see cref="AnimeKaiService"/> class.
     /// </summary>
-    public AnimeKaiService(IHttpClientFactory httpClientFactory, ILogger<AnimeKaiService> logger)
+    public AnimeKaiService(
+        IHttpClientFactory httpClientFactory,
+        ILogger<AnimeKaiService> logger,
+        MegaPlayExtractor? megaPlayExtractor = null)
         : base(httpClientFactory.CreateClient("AnimeKai"), logger)
     {
+        _megaPlayExtractor = megaPlayExtractor;
     }
 
     /// <inheritdoc />
@@ -299,6 +306,24 @@ public class AnimeKaiService : StreamingSiteService
                 }
 
                 langProviders.TryAdd(providerName, embedUrl);
+            }
+        }
+
+        // Some episodes omit a separate "dub" server tab in HTML even though the Soft Sub
+        // HLS master playlist already embeds an English audio track (#EXT-X-MEDIA LANGUAGE="en").
+        if (!providersByLanguage.ContainsKey("1")
+            && _megaPlayExtractor != null
+            && providersByLanguage.TryGetValue("2", out var subProviders)
+            && subProviders.TryGetValue("MegaPlay", out var megaPlaySubUrl))
+        {
+            var probe = await _megaPlayExtractor.ExtractWithSubtitlesAsync(megaPlaySubUrl, cancellationToken)
+                .ConfigureAwait(false);
+            if (probe?.HasEnglishAudio == true)
+            {
+                providersByLanguage["1"] = new Dictionary<string, string>
+                {
+                    ["MegaPlay"] = $"{megaPlaySubUrl}#audio=eng",
+                };
             }
         }
 

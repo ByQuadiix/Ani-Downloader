@@ -87,6 +87,20 @@ public static class PathHelper
         RegexOptions.Compiled | RegexOptions.IgnoreCase);
 
     /// <summary>
+    /// Regex to extract the episode number from a 9anime.mov episode URL (/watch/{slug}-episode-{n}).
+    /// </summary>
+    public static readonly Regex NineAnimeEpisodeFromUrl = new(
+        @"9anime\.mov/watch/[^/]+-episode-(?<episode>\d+)(?!.*#9amovie)",
+        RegexOptions.Compiled | RegexOptions.IgnoreCase);
+
+    /// <summary>
+    /// Regex to match a 9anime.mov movie URL marked with #9amovie.
+    /// </summary>
+    public static readonly Regex NineAnimeMovieFromUrl = new(
+        @"9anime\.mov/.*#9amovie$",
+        RegexOptions.Compiled | RegexOptions.IgnoreCase);
+
+    /// <summary>
     /// Matches the placeholder name of an aniworld/s.to film whose title is not known yet
     /// ("{Series} - Film {NN}").
     /// </summary>
@@ -121,7 +135,8 @@ public static class PathHelper
             || FilmpalastMovieFromUrl.IsMatch(url)
             || MegaKinoMovieFromUrl.IsMatch(url)
             || MoflixMovieFromUrl.IsMatch(url)
-            || AnimeKaiMovieFromUrl.IsMatch(url);
+            || AnimeKaiMovieFromUrl.IsMatch(url)
+            || NineAnimeMovieFromUrl.IsMatch(url);
     }
 
     /// <summary>
@@ -178,6 +193,17 @@ public static class PathHelper
         if (animeKaiMatch.Success)
         {
             return (1, int.Parse(animeKaiMatch.Groups["episode"].Value));
+        }
+
+        var nineAnimeMatch = NineAnimeEpisodeFromUrl.Match(url);
+        if (nineAnimeMatch.Success)
+        {
+            return (1, int.Parse(nineAnimeMatch.Groups["episode"].Value));
+        }
+
+        if (NineAnimeMovieFromUrl.IsMatch(url))
+        {
+            return (0, 1);
         }
 
         var movieMatch = MovieFromUrl.Match(url);
@@ -255,6 +281,16 @@ public static class PathHelper
         if (animeKaiMatch.Success)
         {
             var episode = int.Parse(animeKaiMatch.Groups["episode"].Value);
+            var fileName = $"{safeName} - S01E{episode:D2}.mkv";
+
+            return Path.Combine(basePath, safeName, "Season 01", fileName);
+        }
+
+        // 9anime episodes: /watch/{slug}-episode-{n} (season 1)
+        var nineAnimeMatch = NineAnimeEpisodeFromUrl.Match(episodeUrl);
+        if (nineAnimeMatch.Success)
+        {
+            var episode = int.Parse(nineAnimeMatch.Groups["episode"].Value);
             var fileName = $"{safeName} - S01E{episode:D2}.mkv";
 
             return Path.Combine(basePath, safeName, "Season 01", fileName);

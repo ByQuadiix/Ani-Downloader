@@ -111,8 +111,10 @@ public class MegaPlayExtractor : IStreamExtractor
 
             _logger.LogDebug("Extracting MegaPlay direct link from: {Url}", embedUrl);
 
+            var cleanEmbedUrl = new UriBuilder(embedUri) { Fragment = string.Empty }.Uri.ToString();
+
             // 1. Fetch embed page to get the numeric data-id
-            using var embedReq = new HttpRequestMessage(HttpMethod.Get, embedUri);
+            using var embedReq = new HttpRequestMessage(HttpMethod.Get, cleanEmbedUrl);
             embedReq.Headers.Add("Referer", "https://animekai.be/");
             using var embedResp = await _httpClient.SendAsync(embedReq, cancellationToken).ConfigureAwait(false);
             embedResp.EnsureSuccessStatusCode();
@@ -136,7 +138,7 @@ public class MegaPlayExtractor : IStreamExtractor
 
             // 2. Call getSources API
             using var sourcesReq = new HttpRequestMessage(HttpMethod.Get, sourcesUrl);
-            sourcesReq.Headers.Add("Referer", embedUrl);
+            sourcesReq.Headers.Add("Referer", cleanEmbedUrl);
             sourcesReq.Headers.Add("X-Requested-With", "XMLHttpRequest");
             sourcesReq.Headers.Accept.ParseAdd("application/json");
 
@@ -225,8 +227,9 @@ public class MegaPlayExtractor : IStreamExtractor
                 }
             }
 
-            var isDub = embedUri.AbsolutePath.TrimEnd('/').EndsWith("/dub", StringComparison.OrdinalIgnoreCase);
-            var (videoUrl, audioUrl) = await ResolveVariantAndAudioAsync(
+            var isDub = embedUri.AbsolutePath.TrimEnd('/').EndsWith("/dub", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(embedUri.Fragment, "#audio=eng", StringComparison.OrdinalIgnoreCase);
+            var (videoUrl, audioUrl, hasEnglishAudio) = await ResolveVariantAndAudioAsync(
                 streamUrl, RequiredReferer, RequiredOrigin, isDub, cancellationToken).ConfigureAwait(false);
 
             return new MegaPlayExtractionResult
@@ -234,6 +237,7 @@ public class MegaPlayExtractor : IStreamExtractor
                 StreamUrl = videoUrl,
                 AudioUrl = audioUrl,
                 AudioLanguage = isDub ? "eng" : "jpn",
+                HasEnglishAudio = hasEnglishAudio,
                 Subtitles = subtitles,
             };
         }
@@ -244,7 +248,7 @@ public class MegaPlayExtractor : IStreamExtractor
         }
     }
 
-    private async Task<(string VideoUrl, string? AudioUrl)> ResolveVariantAndAudioAsync(
+    private async Task<(string VideoUrl, string? AudioUrl, bool HasEnglishAudio)> ResolveVariantAndAudioAsync(
         string masterPlaylistUrl,
         string referer,
         string origin,
@@ -260,13 +264,13 @@ public class MegaPlayExtractor : IStreamExtractor
             using var resp = await _httpClient.SendAsync(req, cancellationToken).ConfigureAwait(false);
             if (!resp.IsSuccessStatusCode)
             {
-                return (masterPlaylistUrl, null);
+                return (masterPlaylistUrl, null, false);
             }
 
             var playlist = await resp.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
             if (!playlist.Contains("#EXT-X-STREAM-INF", StringComparison.OrdinalIgnoreCase))
             {
-                return (masterPlaylistUrl, null);
+                return (masterPlaylistUrl, null, false);
             }
 
             var baseUri = new Uri(masterPlaylistUrl);
@@ -314,16 +318,19 @@ public class MegaPlayExtractor : IStreamExtractor
             var chosenVideo = bestVideoUri ?? masterPlaylistUrl;
             if (audioTracks.Count == 0)
             {
-                return (chosenVideo, null);
+                return (chosenVideo, null, false);
             }
 
+            var hasEnglishAudio = audioTracks.Any(t =>
+                t.Lang.StartsWith("en", StringComparison.OrdinalIgnoreCase) ||
+                t.Name.Contains("english", StringComparison.OrdinalIgnoreCase));
             var chosenAudio = SelectAudioTrack(audioTracks, isDub);
-            return (chosenVideo, chosenAudio);
+            return (chosenVideo, chosenAudio, hasEnglishAudio);
         }
         catch (Exception ex)
         {
             _logger.LogDebug(ex, "MegaPlay: could not inspect master playlist {Url}; using directly", masterPlaylistUrl);
-            return (masterPlaylistUrl, null);
+            return (masterPlaylistUrl, null, false);
         }
     }
 
@@ -471,6 +478,9 @@ public class MegaPlayExtractionResult
 
     /// <summary>Gets or sets the ISO 639-2 audio language code (e.g. "jpn", "eng").</summary>
     public string? AudioLanguage { get; set; }
+
+    /// <summary>Gets or sets whether an explicit English audio track was declared in the HLS master playlist.</summary>
+    public bool HasEnglishAudio { get; set; }
 
     /// <summary>Gets or sets the available caption/subtitle tracks.</summary>
     public List<MegaPlaySubtitleTrack> Subtitles { get; set; } = new();

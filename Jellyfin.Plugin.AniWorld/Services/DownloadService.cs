@@ -33,6 +33,7 @@ public class DownloadService
     private readonly StoService _stoService;
     private readonly FilmoService _filmoService;
     private readonly AnimeKaiService _animeKaiService;
+    private readonly NineAnimeService _nineAnimeService;
     private readonly IHttpClientFactory _httpClientFactory;
     private readonly DownloadHistoryService _historyService;
     private readonly IEnumerable<IStreamExtractor> _extractors;
@@ -65,6 +66,7 @@ public class DownloadService
         StoService stoService,
         FilmoService filmoService,
         AnimeKaiService animeKaiService,
+        NineAnimeService nineAnimeService,
         IHttpClientFactory httpClientFactory,
         DownloadHistoryService historyService,
         IEnumerable<IStreamExtractor> extractors,
@@ -76,6 +78,7 @@ public class DownloadService
         _stoService = stoService;
         _filmoService = filmoService;
         _animeKaiService = animeKaiService;
+        _nineAnimeService = nineAnimeService;
         _httpClientFactory = httpClientFactory;
         _historyService = historyService;
         _extractors = extractors;
@@ -153,6 +156,11 @@ public class DownloadService
         if (string.Equals(source, "animekai", StringComparison.OrdinalIgnoreCase))
         {
             return _animeKaiService;
+        }
+
+        if (string.Equals(source, "nineanime", StringComparison.OrdinalIgnoreCase))
+        {
+            return _nineAnimeService;
         }
 
         return _aniWorldService;
@@ -601,14 +609,22 @@ public class DownloadService
         string? streamUrl;
         string? audioUrl = null;
         string? audioLanguage = null;
-        List<MegaPlaySubtitleTrack>? megaPlaySubtitles = null;
+        List<MegaPlaySubtitleTrack>? sidecarSubtitles = null;
+        var subtitleReferer = MegaPlayExtractor.RequiredReferer;
         if (extractor is MegaPlayExtractor megaPlayExtractor)
         {
             var mpResult = await megaPlayExtractor.ExtractWithSubtitlesAsync(embedUrl, token).ConfigureAwait(false);
             streamUrl = mpResult?.StreamUrl;
             audioUrl = mpResult?.AudioUrl;
             audioLanguage = mpResult?.AudioLanguage;
-            megaPlaySubtitles = mpResult?.Subtitles;
+            sidecarSubtitles = mpResult?.Subtitles;
+        }
+        else if (extractor is NineAnimeZExtractor nineAnimeZExtractor)
+        {
+            var naResult = await nineAnimeZExtractor.ExtractWithSubtitlesAsync(embedUrl, token).ConfigureAwait(false);
+            streamUrl = naResult?.StreamUrl;
+            sidecarSubtitles = naResult?.Subtitles;
+            subtitleReferer = NineAnimeZExtractor.RequiredReferer;
         }
         else
         {
@@ -653,9 +669,9 @@ public class DownloadService
 
         VerifyDownloadedFile(task, token);
 
-        if (megaPlaySubtitles != null && megaPlaySubtitles.Count > 0)
+        if (sidecarSubtitles != null && sidecarSubtitles.Count > 0)
         {
-            await DownloadSidecarSubtitlesAsync(task.OutputPath, megaPlaySubtitles, token).ConfigureAwait(false);
+            await DownloadSidecarSubtitlesAsync(task.OutputPath, sidecarSubtitles, subtitleReferer, token).ConfigureAwait(false);
         }
     }
 
@@ -825,7 +841,7 @@ public class DownloadService
                 return null;
             }
 
-            var providerPriority = new[] { "VOE", "Filemoon", "Vidmoly", "Vidoza", "MegaPlay" };
+            var providerPriority = new[] { "VOE", "Filemoon", "Vidmoly", "Vidoza", "MegaPlay", "NineAnimeZ" };
             var extractorNames = _extractors.Select(e => e.ProviderName).ToHashSet(StringComparer.OrdinalIgnoreCase);
 
             bool IsExcluded(string name) =>
@@ -934,7 +950,8 @@ public class DownloadService
     /// </summary>
     private static string LanguageDisplayName(string langKey, string source)
     {
-        if (string.Equals(source, "animekai", StringComparison.OrdinalIgnoreCase))
+        if (string.Equals(source, "animekai", StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(source, "nineanime", StringComparison.OrdinalIgnoreCase))
         {
             return langKey switch
             {
@@ -1122,16 +1139,23 @@ public class DownloadService
         };
 
         var isMegaPlay = string.Equals(task.Provider, "MegaPlay", StringComparison.OrdinalIgnoreCase);
+        var isNineAnimeZ = string.Equals(task.Provider, "NineAnimeZ", StringComparison.OrdinalIgnoreCase);
         var hlsCaps = isMegaPlay ? GetFfmpegHlsCapabilities(ffmpegPath) : null;
+        var httpReferer = isMegaPlay
+            ? MegaPlayExtractor.RequiredReferer
+            : isNineAnimeZ ? NineAnimeZExtractor.RequiredReferer : null;
+        var httpOrigin = isMegaPlay
+            ? MegaPlayExtractor.RequiredOrigin
+            : isNineAnimeZ ? NineAnimeZExtractor.RequiredOrigin : null;
 
-        AddHttpInputOptions(startInfo.ArgumentList, isMegaPlay, hlsCaps);
+        AddHttpInputOptions(startInfo.ArgumentList, httpReferer, httpOrigin, hlsCaps);
         startInfo.ArgumentList.Add("-i");
         startInfo.ArgumentList.Add(task.StreamUrl!);
 
         var hasSeparateAudio = !string.IsNullOrEmpty(audioUrl);
         if (hasSeparateAudio)
         {
-            AddHttpInputOptions(startInfo.ArgumentList, isMegaPlay, hlsCaps);
+            AddHttpInputOptions(startInfo.ArgumentList, httpReferer, httpOrigin, hlsCaps);
             startInfo.ArgumentList.Add("-i");
             startInfo.ArgumentList.Add(audioUrl!);
             startInfo.ArgumentList.Add("-map");
@@ -1250,7 +1274,8 @@ public class DownloadService
 
     private static void AddHttpInputOptions(
         IList<string> args,
-        bool isMegaPlay,
+        string? referer,
+        string? origin,
         FfmpegHlsCapabilities? hlsCaps)
     {
         args.Add("-reconnect");
@@ -1259,11 +1284,6 @@ public class DownloadService
         args.Add("1");
         args.Add("-reconnect_delay_max");
         args.Add("5");
-
-        if (!isMegaPlay)
-        {
-            return;
-        }
 
         if (hlsCaps != null)
         {
@@ -1286,10 +1306,15 @@ public class DownloadService
             }
         }
 
+        if (string.IsNullOrEmpty(referer))
+        {
+            return;
+        }
+
         args.Add("-user_agent");
         args.Add(MegaPlayExtractor.BrowserUserAgent);
         args.Add("-headers");
-        args.Add($"Referer: {MegaPlayExtractor.RequiredReferer}\r\nOrigin: {MegaPlayExtractor.RequiredOrigin}\r\n");
+        args.Add($"Referer: {referer}\r\nOrigin: {origin}\r\n");
     }
 
     /// <summary>
@@ -1300,6 +1325,7 @@ public class DownloadService
     private async Task DownloadSidecarSubtitlesAsync(
         string videoOutputPath,
         List<MegaPlaySubtitleTrack> tracks,
+        string referer,
         CancellationToken cancellationToken)
     {
         var dir = Path.GetDirectoryName(videoOutputPath);
@@ -1328,7 +1354,7 @@ public class DownloadService
             try
             {
                 using var req = new HttpRequestMessage(HttpMethod.Get, track.Url);
-                req.Headers.Add("Referer", MegaPlayExtractor.RequiredReferer);
+                req.Headers.Add("Referer", referer);
                 using var resp = await client.SendAsync(req, cancellationToken).ConfigureAwait(false);
                 if (!resp.IsSuccessStatusCode)
                 {
@@ -1341,7 +1367,8 @@ public class DownloadService
                     continue;
                 }
 
-                var subPath = Path.Combine(dir, $"{baseName}.{langCode}.vtt");
+                var ext = track.Url.Contains(".srt", StringComparison.OrdinalIgnoreCase) ? ".srt" : ".vtt";
+                var subPath = Path.Combine(dir, $"{baseName}.{langCode}{ext}");
                 await File.WriteAllTextAsync(subPath, content, cancellationToken).ConfigureAwait(false);
                 _logger.LogDebug("Saved sidecar subtitle: {Path}", subPath);
             }

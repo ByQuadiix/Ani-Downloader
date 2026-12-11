@@ -26,6 +26,7 @@ public class WatchedSeriesCheckTask : IScheduledTask
     private readonly AniWorldService _aniWorldService;
     private readonly StoService _stoService;
     private readonly AnimeKaiService _animeKaiService;
+    private readonly NineAnimeService _nineAnimeService;
     private readonly ILogger<WatchedSeriesCheckTask> _logger;
 
     /// <inheritdoc />
@@ -51,6 +52,7 @@ public class WatchedSeriesCheckTask : IScheduledTask
         AniWorldService aniWorldService,
         StoService stoService,
         AnimeKaiService animeKaiService,
+        NineAnimeService nineAnimeService,
         ILogger<WatchedSeriesCheckTask> logger)
     {
         _watchService = watchService;
@@ -58,6 +60,7 @@ public class WatchedSeriesCheckTask : IScheduledTask
         _aniWorldService = aniWorldService;
         _stoService = stoService;
         _animeKaiService = animeKaiService;
+        _nineAnimeService = nineAnimeService;
         _logger = logger;
     }
 
@@ -130,11 +133,13 @@ public class WatchedSeriesCheckTask : IScheduledTask
         CancellationToken cancellationToken)
     {
         var source = entry.Source;
-        StreamingSiteService service = string.Equals(source, "sto", StringComparison.OrdinalIgnoreCase)
-            ? _stoService
-            : string.Equals(source, "animekai", StringComparison.OrdinalIgnoreCase)
-                ? _animeKaiService
-                : _aniWorldService;
+        StreamingSiteService service = source?.ToLowerInvariant() switch
+        {
+            "sto" => _stoService,
+            "animekai" => _animeKaiService,
+            "nineanime" => _nineAnimeService,
+            _ => _aniWorldService,
+        };
 
         // Fetch series info to get the season list
         var seriesInfo = await service.GetSeriesInfoAsync(entry.SeriesUrl, cancellationToken)

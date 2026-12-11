@@ -47,6 +47,8 @@ public class PluginServiceRegistrator : IPluginServiceRegistrator
             .ConfigurePrimaryHttpMessageHandler(ConfigureMoflixHandler);
         serviceCollection.AddHttpClient("AnimeKai", c => c.Timeout = TimeSpan.FromSeconds(HttpClientTimeoutSeconds))
             .ConfigurePrimaryHttpMessageHandler(ConfigureHandler);
+        serviceCollection.AddHttpClient("NineAnime", c => c.Timeout = TimeSpan.FromSeconds(HttpClientTimeoutSeconds))
+            .ConfigurePrimaryHttpMessageHandler(ConfigureHandler);
         serviceCollection.AddSingleton<AniWorldService>();
         serviceCollection.AddSingleton<StoService>();
         serviceCollection.AddSingleton<FilmoService>();
@@ -54,6 +56,7 @@ public class PluginServiceRegistrator : IPluginServiceRegistrator
         serviceCollection.AddSingleton<MegaKinoService>();
         serviceCollection.AddSingleton<MoflixService>();
         serviceCollection.AddSingleton<AnimeKaiService>();
+        serviceCollection.AddSingleton<NineAnimeService>();
         serviceCollection.AddSingleton<DownloadHistoryService>();
         serviceCollection.AddSingleton<WatchedSeriesService>();
         serviceCollection.AddSingleton<DownloadService>();
@@ -63,7 +66,9 @@ public class PluginServiceRegistrator : IPluginServiceRegistrator
         serviceCollection.AddSingleton<IStreamExtractor, FilemoonExtractor>();
         serviceCollection.AddSingleton<IStreamExtractor, MegaKinoExtractor>();
         serviceCollection.AddSingleton<IStreamExtractor, MoflixClickExtractor>();
-        serviceCollection.AddSingleton<IStreamExtractor, MegaPlayExtractor>();
+        serviceCollection.AddSingleton<MegaPlayExtractor>();
+        serviceCollection.AddSingleton<IStreamExtractor>(sp => sp.GetRequiredService<MegaPlayExtractor>());
+        serviceCollection.AddSingleton<IStreamExtractor, NineAnimeZExtractor>();
     }
 
     private static HttpMessageHandler ConfigureMoflixHandler(IServiceProvider services)

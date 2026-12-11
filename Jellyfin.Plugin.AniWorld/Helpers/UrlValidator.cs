@@ -17,6 +17,7 @@ public static class UrlValidator
         "filmpalast.to", "www.filmpalast.to",
         "moflix-stream.xyz", "www.moflix-stream.xyz",
         "animekai.be", "www.animekai.be",
+        "9anime.mov", "www.9anime.mov",
     };
 
     private static readonly string[] AllowedCoverHosts =
@@ -132,7 +133,7 @@ public static class UrlValidator
         {
             throw new ArgumentException(
                 "Invalid URL. Only https://aniworld.to, https://s.to, https://filmo.to, https://filmpalast.to, " +
-                "https://moflix-stream.xyz, https://animekai.be and MegaKino URLs are accepted.", paramName);
+                "https://moflix-stream.xyz, https://animekai.be, https://9anime.mov and MegaKino URLs are accepted.", paramName);
         }
     }
 
@@ -168,6 +169,11 @@ public static class UrlValidator
         if (url.Contains("animekai.be", StringComparison.OrdinalIgnoreCase))
         {
             return "animekai";
+        }
+
+        if (url.Contains("9anime.mov", StringComparison.OrdinalIgnoreCase))
+        {
+            return "nineanime";
         }
 
         // Get custom s.to host for matching

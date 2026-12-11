@@ -91,6 +91,9 @@
                     <button type="button" class="awcfg-tab" role="tab" data-pane="animekai" aria-selected="false">
                         <i class="fa-solid fa-torii-gate" aria-hidden="true"></i><span>AnimeKai</span>
                     </button>
+                    <button type="button" class="awcfg-tab" role="tab" data-pane="nineanime" aria-selected="false">
+                        <i class="fa-solid fa-play-circle" aria-hidden="true"></i><span>9anime</span>
+                    </button>
                 </div>
 
                 <form id="AniWorldConfigForm">
@@ -712,6 +715,70 @@
                             <select is="emby-select" id="selAnimeKaiFallback">
                                 <option value="">None (no fallback)</option>
                                 <option value="MegaPlay">MegaPlay</option>
+                            </select>
+                            <div class="fieldDescription">
+                                If all retries with the preferred provider fail, the download will be retried
+                                with this provider.
+                            </div>
+                        </div>
+                    </div>
+                    </section>
+
+                    <!-- 9anime -->
+                    <section class="awcfg-pane" data-pane="nineanime" role="tabpanel" aria-label="9anime" hidden>
+                    <div class="verticalSection">
+                        <h3 class="sectionTitle">9anime (9anime.mov) Settings</h3>
+
+                        <div class="checkboxContainer checkboxContainer-withDescription">
+                            <label class="emby-checkbox-label">
+                                <input type="checkbox" is="emby-checkbox" id="chkNineAnimeEnabled" />
+                                <span>Enable 9anime.mov</span>
+                            </label>
+                            <div class="fieldDescription">Enable search and downloads from 9anime.mov (English Sub &amp; English Dub).</div>
+                        </div>
+
+                        <div class="inputContainer">
+                            <label class="inputLabel" for="txtNineAnimePath2">Download Path (English Sub)</label>
+                            <input is="emby-input" type="text" id="txtNineAnimePath2"
+                                   placeholder="/media/anime" />
+                            <div class="fieldDescription">
+                                Base directory for English Sub downloads.
+                            </div>
+                        </div>
+
+                        <div class="inputContainer">
+                            <label class="inputLabel" for="txtNineAnimePath1">Download Path (English Dub)</label>
+                            <input is="emby-input" type="text" id="txtNineAnimePath1"
+                                   placeholder="/media/anime" />
+                            <div class="fieldDescription">
+                                Base directory for English Dub downloads. Leave empty to use the English Sub path.
+                            </div>
+                        </div>
+
+                        <div class="inputContainer">
+                            <label class="inputLabel" for="selNineAnimeLanguage">Preferred Language</label>
+                            <select is="emby-select" id="selNineAnimeLanguage">
+                                <option value="2">English Sub</option>
+                                <option value="1">English Dub</option>
+                            </select>
+                            <div class="fieldDescription">Default language for 9anime downloads.</div>
+                        </div>
+
+                        <div class="inputContainer">
+                            <label class="inputLabel" for="selNineAnimeProvider">Preferred Provider</label>
+                            <select is="emby-select" id="selNineAnimeProvider">
+                                <option value="NineAnimeZ">NineAnimeZ (recommended)</option>
+                                <option value="MegaPlay">MegaPlay</option>
+                            </select>
+                            <div class="fieldDescription">Default streaming provider for 9anime.mov.</div>
+                        </div>
+
+                        <div class="inputContainer">
+                            <label class="inputLabel" for="selNineAnimeFallback">Fallback Provider</label>
+                            <select is="emby-select" id="selNineAnimeFallback">
+                                <option value="">None (no fallback)</option>
+                                <option value="MegaPlay">MegaPlay</option>
+                                <option value="NineAnimeZ">NineAnimeZ</option>
                             </select>
                             <div class="fieldDescription">
                                 If all retries with the preferred provider fail, the download will be retried

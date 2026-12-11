@@ -150,6 +150,17 @@ public class PluginConfiguration : BasePluginConfiguration
         PreferredProvider = "MegaPlay",
     };
 
+    /// <summary>
+    /// Gets or sets the 9anime.mov (anime) downloader configuration.
+    /// </summary>
+    public SiteDownloaderConfig NineAnimeConfig { get; set; } = new()
+    {
+        Enabled = true,
+        PreferredLanguage = "2",
+        PreferredProvider = "NineAnimeZ",
+        FallbackProvider = "MegaPlay",
+    };
+
     // ── Legacy flat properties (backward compat / used as AniWorld defaults) ──
 
     /// <summary>
@@ -218,7 +229,10 @@ public class PluginConfiguration : BasePluginConfiguration
             return siteConfig.PreferredLanguage;
         }
 
-        return string.Equals(source, "animekai", StringComparison.OrdinalIgnoreCase) ? "2" : PreferredLanguage;
+        return string.Equals(source, "animekai", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(source, "nineanime", StringComparison.OrdinalIgnoreCase)
+            ? "2"
+            : PreferredLanguage;
     }
 
     /// <summary>
@@ -243,6 +257,7 @@ public class PluginConfiguration : BasePluginConfiguration
 
         // Non-AniWorld sources with dedicated hosters shouldn't inherit AniWorld's legacy FallbackProvider (e.g. VOE).
         if (string.Equals(source, "animekai", StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(source, "nineanime", StringComparison.OrdinalIgnoreCase) ||
             string.Equals(source, "moflix", StringComparison.OrdinalIgnoreCase))
         {
             return string.Empty;
@@ -264,6 +279,7 @@ public class PluginConfiguration : BasePluginConfiguration
             "megakino" => MegaKinoConfig,
             "moflix" => MoflixConfig,
             "animekai" => AnimeKaiConfig,
+            "nineanime" => NineAnimeConfig,
             _ => AniWorldConfig,
         };
     }

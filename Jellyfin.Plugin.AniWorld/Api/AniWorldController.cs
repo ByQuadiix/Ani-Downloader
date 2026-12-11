@@ -35,6 +35,7 @@ public class AniWorldController : ControllerBase
     private readonly MegaKinoService _megaKinoService;
     private readonly MoflixService _moflixService;
     private readonly AnimeKaiService _animeKaiService;
+    private readonly NineAnimeService _nineAnimeService;
     private readonly DownloadService _downloadService;
     private readonly DownloadHistoryService _historyService;
     private readonly WatchedSeriesService _watchedSeriesService;
@@ -53,6 +54,7 @@ public class AniWorldController : ControllerBase
         MegaKinoService megaKinoService,
         MoflixService moflixService,
         AnimeKaiService animeKaiService,
+        NineAnimeService nineAnimeService,
         DownloadService downloadService,
         DownloadHistoryService historyService,
         WatchedSeriesService watchedSeriesService,
@@ -67,6 +69,7 @@ public class AniWorldController : ControllerBase
         _megaKinoService = megaKinoService;
         _moflixService = moflixService;
         _animeKaiService = animeKaiService;
+        _nineAnimeService = nineAnimeService;
         _downloadService = downloadService;
         _historyService = historyService;
         _watchedSeriesService = watchedSeriesService;
@@ -108,6 +111,11 @@ public class AniWorldController : ControllerBase
         if (string.Equals(source, "animekai", StringComparison.OrdinalIgnoreCase))
         {
             return _animeKaiService;
+        }
+
+        if (string.Equals(source, "nineanime", StringComparison.OrdinalIgnoreCase))
+        {
+            return _nineAnimeService;
         }
 
         return _aniWorldService;
@@ -210,6 +218,7 @@ public class AniWorldController : ControllerBase
             megakino = config?.MegaKinoConfig.Enabled ?? false,
             moflix = config?.MoflixConfig.Enabled ?? false,
             animekai = config?.AnimeKaiConfig.Enabled ?? false,
+            nineanime = config?.NineAnimeConfig.Enabled ?? false,
             aniWorldOnlyGerman = config?.AniWorldConfig.OnlyGermanLanguages ?? false,
             proxyCoverImages = config?.ProxyCoverImages ?? true,
             maintenanceMode = config?.MaintenanceMode ?? false,
@@ -398,6 +407,19 @@ public class AniWorldController : ControllerBase
                 }
             }
 
+            if (config?.NineAnimeConfig.Enabled == true)
+            {
+                try
+                {
+                    var nineAnimeResults = await _nineAnimeService.SearchAsync(query, cancellationToken).ConfigureAwait(false);
+                    results.AddRange(nineAnimeResults);
+                }
+                catch (Exception ex)
+                {
+                    _logger.LogWarning(ex, "9anime search failed for query: {Query}", query);
+                }
+            }
+
             return Ok(results);
         }
 
@@ -419,7 +441,7 @@ public class AniWorldController : ControllerBase
     {
         if (!UrlValidator.IsValidUrl(url))
         {
-            return BadRequest("Invalid URL. Only https://aniworld.to, https://s.to, https://filmo.to, https://filmpalast.to, https://moflix-stream.xyz, https://animekai.be and MegaKino URLs are accepted.");
+            return BadRequest("Invalid URL. Only https://aniworld.to, https://s.to, https://filmo.to, https://filmpalast.to, https://moflix-stream.xyz, https://animekai.be, https://9anime.mov and MegaKino URLs are accepted.");
         }
 
         var resolvedSource = ResolveSource(source, url);
@@ -441,7 +463,7 @@ public class AniWorldController : ControllerBase
     {
         if (!UrlValidator.IsValidUrl(url))
         {
-            return BadRequest("Invalid URL. Only https://aniworld.to, https://s.to, https://filmo.to, https://filmpalast.to, https://moflix-stream.xyz, https://animekai.be and MegaKino URLs are accepted.");
+            return BadRequest("Invalid URL. Only https://aniworld.to, https://s.to, https://filmo.to, https://filmpalast.to, https://moflix-stream.xyz, https://animekai.be, https://9anime.mov and MegaKino URLs are accepted.");
         }
 
         var resolvedSource = ResolveSource(source, url);
@@ -463,7 +485,7 @@ public class AniWorldController : ControllerBase
     {
         if (!UrlValidator.IsValidUrl(url))
         {
-            return BadRequest("Invalid URL. Only https://aniworld.to, https://s.to, https://filmo.to, https://filmpalast.to, https://moflix-stream.xyz, https://animekai.be and MegaKino URLs are accepted.");
+            return BadRequest("Invalid URL. Only https://aniworld.to, https://s.to, https://filmo.to, https://filmpalast.to, https://moflix-stream.xyz, https://animekai.be, https://9anime.mov and MegaKino URLs are accepted.");
         }
 
         var resolvedSource = ResolveSource(source, url);
@@ -529,7 +551,7 @@ public class AniWorldController : ControllerBase
 
         if (!UrlValidator.IsValidUrl(request.EpisodeUrl))
         {
-            return BadRequest("Invalid URL. Only https://aniworld.to, https://s.to, https://filmo.to, https://filmpalast.to, https://moflix-stream.xyz, https://animekai.be and MegaKino URLs are accepted.");
+            return BadRequest("Invalid URL. Only https://aniworld.to, https://s.to, https://filmo.to, https://filmpalast.to, https://moflix-stream.xyz, https://animekai.be, https://9anime.mov and MegaKino URLs are accepted.");
         }
 
         var source = ResolveSource(request.Source, request.EpisodeUrl);
@@ -614,7 +636,7 @@ public class AniWorldController : ControllerBase
 
         if (!UrlValidator.IsValidUrl(request.SeasonUrl))
         {
-            return BadRequest("Invalid URL. Only https://aniworld.to, https://s.to, https://filmo.to, https://filmpalast.to, https://moflix-stream.xyz, https://animekai.be and MegaKino URLs are accepted.");
+            return BadRequest("Invalid URL. Only https://aniworld.to, https://s.to, https://filmo.to, https://filmpalast.to, https://moflix-stream.xyz, https://animekai.be, https://9anime.mov and MegaKino URLs are accepted.");
         }
 
         var source = ResolveSource(request.Source, request.SeasonUrl);
@@ -726,7 +748,7 @@ public class AniWorldController : ControllerBase
 
         if (!UrlValidator.IsValidUrl(request.SeriesUrl))
         {
-            return BadRequest("Invalid URL. Only https://aniworld.to, https://s.to, https://filmo.to, https://filmpalast.to, https://moflix-stream.xyz, https://animekai.be and MegaKino URLs are accepted.");
+            return BadRequest("Invalid URL. Only https://aniworld.to, https://s.to, https://filmo.to, https://filmpalast.to, https://moflix-stream.xyz, https://animekai.be, https://9anime.mov and MegaKino URLs are accepted.");
         }
 
         var source = ResolveSource(request.Source, request.SeriesUrl);
@@ -970,7 +992,7 @@ public class AniWorldController : ControllerBase
     {
         if (!UrlValidator.IsValidUrl(url))
         {
-            return BadRequest("Invalid URL. Only https://aniworld.to, https://s.to, https://filmo.to, https://filmpalast.to, https://moflix-stream.xyz, https://animekai.be and MegaKino URLs are accepted.");
+            return BadRequest("Invalid URL. Only https://aniworld.to, https://s.to, https://filmo.to, https://filmpalast.to, https://moflix-stream.xyz, https://animekai.be, https://9anime.mov and MegaKino URLs are accepted.");
         }
 
         var (season, episode) = PathHelper.ParseSeasonEpisode(url);
@@ -995,9 +1017,10 @@ public class AniWorldController : ControllerBase
             || string.Equals(source, "megakino", StringComparison.OrdinalIgnoreCase)
             || string.Equals(source, "moflix", StringComparison.OrdinalIgnoreCase);
 
-        var isAnimeKai = string.Equals(source, "animekai", StringComparison.OrdinalIgnoreCase);
+        var isEnglishOnlySource = string.Equals(source, "animekai", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(source, "nineanime", StringComparison.OrdinalIgnoreCase);
 
-        string? resourceName = isAnimeKai
+        string? resourceName = isEnglishOnlySource
             ? lang switch
             {
                 "1" => "Jellyfin.Plugin.AniWorld.Web.english.svg",
@@ -1046,6 +1069,7 @@ public class AniWorldController : ControllerBase
             "megakino" => ("Jellyfin.Plugin.AniWorld.Web.megakino.svg", "image/svg+xml"),
             "moflix" => ("Jellyfin.Plugin.AniWorld.Web.moflix.png", "image/png"),
             "animekai" => ("Jellyfin.Plugin.AniWorld.Web.animekai.svg", "image/svg+xml"),
+            "nineanime" => ("Jellyfin.Plugin.AniWorld.Web.nineanime.svg", "image/svg+xml"),
             _ => (null, null)
         };
 
@@ -1248,9 +1272,13 @@ public class AniWorldController : ControllerBase
             try
             {
                 var source = entry.Source;
-                StreamingSiteService service = string.Equals(source, "sto", StringComparison.OrdinalIgnoreCase)
-                    ? _stoService
-                    : _aniWorldService;
+                StreamingSiteService service = source?.ToLowerInvariant() switch
+                {
+                    "sto" => _stoService,
+                    "animekai" => _animeKaiService,
+                    "nineanime" => _nineAnimeService,
+                    _ => _aniWorldService,
+                };
 
                 var seriesInfo = await service.GetSeriesInfoAsync(entry.SeriesUrl, cancellationToken)
                     .ConfigureAwait(false);

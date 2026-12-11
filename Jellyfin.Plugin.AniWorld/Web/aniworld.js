@@ -79,7 +79,7 @@ export default function (view, params) {
 
     // Language names per source (plain text)
     function getLangNames(source) {
-        if (source === 'animekai') {
+        if (source === 'animekai' || source === 'nineanime') {
             return { '1': 'English Dub', '2': 'English Sub' };
         }
         if (isDubSource(source)) {
@@ -99,7 +99,7 @@ export default function (view, params) {
     // Build language options HTML for season bar
     function getLangOptionsHtml(source) {
         var html = '<option value="">\uD83C\uDF10 Use Settings Default</option>';
-        if (source === 'animekai') {
+        if (source === 'animekai' || source === 'nineanime') {
             html += '<option value="2">\uD83C\uDDEC\uD83C\uDDE7 English Sub</option>';
             html += '<option value="1">\uD83C\uDDEC\uD83C\uDDE7 English Dub</option>';
             return html;
@@ -143,7 +143,8 @@ export default function (view, params) {
         filmpalast: 'FilmPalast',
         megakino: 'MegaKino',
         moflix: 'Moflix',
-        animekai: 'AnimeKai'
+        animekai: 'AnimeKai',
+        nineanime: '9anime'
     };
 
     var AW = {
@@ -163,7 +164,7 @@ export default function (view, params) {
         aniWorldOnlyGerman: false,
 
         // ── Browse / provider state ──
-        enabledSources: { aniworld: true, sto: false, filmo: false, filmpalast: false, megakino: false, moflix: false, animekai: false },
+        enabledSources: { aniworld: true, sto: false, filmo: false, filmpalast: false, megakino: false, moflix: false, animekai: false, nineanime: false },
         currentProvider: 'aniworld',
         viewMode: 'browse',         // 'browse' | 'search' | 'series'
         providerBrowse: {},         // { [source]: { new: BrowseItem[], popular: BrowseItem[] } }
@@ -210,7 +211,8 @@ export default function (view, params) {
             filmpalast: { new: 'New Movies', popular: 'Popular Movies' },
             megakino: { new: 'New Titles', popular: 'Popular Titles' },
             moflix: { new: 'New Titles', popular: 'Popular Titles' },
-            animekai: { new: 'New Animes', popular: 'Popular Animes' }
+            animekai: { new: 'New Animes', popular: 'Popular Animes' },
+            nineanime: { new: 'New Animes', popular: 'Popular Animes' }
         },
 
         // Render the provider buttons (only the enabled ones) and position the sliding thumb
@@ -218,7 +220,7 @@ export default function (view, params) {
             var track = view.querySelector('#aw-provider-track');
             if (!track) return;
 
-            var enabled = ['aniworld', 'sto', 'filmo', 'filmpalast', 'megakino', 'moflix', 'animekai'].filter(function (s) { return AW.enabledSources[s]; });
+            var enabled = ['aniworld', 'sto', 'filmo', 'filmpalast', 'megakino', 'moflix', 'animekai', 'nineanime'].filter(function (s) { return AW.enabledSources[s]; });
             if (enabled.length === 0) enabled = ['aniworld'];
 
             // If the current provider got disabled in the settings, fall back to the first enabled one
@@ -1472,7 +1474,8 @@ export default function (view, params) {
             filmpalast: sources.filmpalast === true,
             megakino: sources.megakino === true,
             moflix: sources.moflix === true,
-            animekai: sources.animekai === true
+            animekai: sources.animekai === true,
+            nineanime: sources.nineanime === true
         };
         AW.buildProviderControl();
         AW.showCurrentView();

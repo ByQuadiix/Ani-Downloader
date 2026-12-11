@@ -118,6 +118,16 @@ export default function (view, params) {
             view.querySelector('#selAnimeKaiProvider').value = animeKai.PreferredProvider || 'MegaPlay';
             view.querySelector('#selAnimeKaiFallback').value = animeKai.FallbackProvider || '';
 
+            // 9anime
+            var nineAnime = config.NineAnimeConfig || {};
+            var nineAnimeFallback = nineAnime.DownloadPath || '';
+            view.querySelector('#chkNineAnimeEnabled').checked = nineAnime.Enabled !== false;
+            view.querySelector('#txtNineAnimePath2').value = nineAnime.DownloadPath2 || nineAnimeFallback;
+            view.querySelector('#txtNineAnimePath1').value = nineAnime.DownloadPath1 || '';
+            view.querySelector('#selNineAnimeLanguage').value = nineAnime.PreferredLanguage || '2';
+            view.querySelector('#selNineAnimeProvider').value = nineAnime.PreferredProvider || 'NineAnimeZ';
+            view.querySelector('#selNineAnimeFallback').value = nineAnime.FallbackProvider !== undefined ? nineAnime.FallbackProvider : 'MegaPlay';
+
             Dashboard.hideLoadingMsg();
         });
     }
@@ -215,6 +225,16 @@ export default function (view, params) {
             config.AnimeKaiConfig.PreferredLanguage = view.querySelector('#selAnimeKaiLanguage').value;
             config.AnimeKaiConfig.PreferredProvider = view.querySelector('#selAnimeKaiProvider').value;
             config.AnimeKaiConfig.FallbackProvider = view.querySelector('#selAnimeKaiFallback').value;
+
+            // 9anime
+            if (!config.NineAnimeConfig) config.NineAnimeConfig = {};
+            config.NineAnimeConfig.Enabled = view.querySelector('#chkNineAnimeEnabled').checked;
+            config.NineAnimeConfig.DownloadPath1 = view.querySelector('#txtNineAnimePath1').value.trim();
+            config.NineAnimeConfig.DownloadPath2 = view.querySelector('#txtNineAnimePath2').value.trim();
+            config.NineAnimeConfig.DownloadPath = config.NineAnimeConfig.DownloadPath2 || config.NineAnimeConfig.DownloadPath1;
+            config.NineAnimeConfig.PreferredLanguage = view.querySelector('#selNineAnimeLanguage').value;
+            config.NineAnimeConfig.PreferredProvider = view.querySelector('#selNineAnimeProvider').value;
+            config.NineAnimeConfig.FallbackProvider = view.querySelector('#selNineAnimeFallback').value;
 
             ApiClient.updatePluginConfiguration(pluginId, config).then(function () {
                 Dashboard.processPluginConfigurationUpdateResult();
