@@ -8,6 +8,14 @@
     "category": "General",
     "versions": [
       {
+        "version": "2.0.0.1",
+        "changelog": "",
+        "targetAbi": "10.11.0.0",
+        "sourceUrl": "https://github.com/ByQuadiix/Ani-Downloader/releases/download/v2.0.0.1/jellyfin-aniworld-downloader-v2.0.0.1.zip",
+        "checksum": "13c97c6cb6ea9714dbe65702b3a7cb6b",
+        "timestamp": "2026-12-11T14:32:47Z"
+      },
+      {
         "version": "2.0.0.0",
         "changelog": "",
         "targetAbi": "10.11.0.0",
