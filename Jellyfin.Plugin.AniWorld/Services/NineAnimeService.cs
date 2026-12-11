@@ -482,11 +482,13 @@ public class NineAnimeService : StreamingSiteService
     private string NormalizeToSeriesUrl(string url)
     {
         var stripped = MovieMarkerSuffixPattern.Replace(url.Trim(), string.Empty);
-        if (!Uri.TryCreate(stripped, UriKind.Absolute, out var uri))
+        if (!Uri.TryCreate(stripped, UriKind.Absolute, out var uri)
+            || (uri.Scheme != Uri.UriSchemeHttp && uri.Scheme != Uri.UriSchemeHttps))
         {
+            uri = null;
             if (stripped.StartsWith('/'))
             {
-                Uri.TryCreate($"{BaseUrl}{stripped}", UriKind.Absolute, out uri);
+                Uri.TryCreate(new Uri(BaseUrl), stripped, out uri);
             }
         }
 
@@ -542,7 +544,8 @@ public class NineAnimeService : StreamingSiteService
             return string.Empty;
         }
 
-        if (Uri.TryCreate(decoded, UriKind.Absolute, out var abs))
+        if (Uri.TryCreate(decoded, UriKind.Absolute, out var abs)
+            && (abs.Scheme == Uri.UriSchemeHttp || abs.Scheme == Uri.UriSchemeHttps))
         {
             return abs.ToString();
         }
