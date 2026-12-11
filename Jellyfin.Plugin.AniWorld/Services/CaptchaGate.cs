@@ -73,6 +73,9 @@ public class CaptchaGateTracker
             var now = DateTime.UtcNow;
             if (now - gate.FirstSeenUtc >= _maxWait)
             {
+                // Remove the expired gate so future downloads or manual retries get a fresh window
+                // instead of being permanently blocked by this stale timestamp.
+                _gates.TryRemove(new KeyValuePair<string, Gate>(site, gate));
                 throw new CaptchaGateException(
                     $"{gate.Message} It has not lifted for {_maxWait.TotalMinutes:0} minutes; "
                     + "route the plugin through a proxy (Proxy Server setting).");

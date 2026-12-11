@@ -394,6 +394,10 @@ public class DownloadService
             task.CancellationSource?.Dispose();
             task.CancellationSource = new CancellationTokenSource();
 
+            // Manual retry gives this download a fresh chance instead of hitting an existing gate immediately
+            _rateLimitGates.Clear(task.Provider);
+            _captchaGates.Clear(task.Source);
+
             _historyService.UpdateDownload(task);
 
             _downloadQueue.Writer.TryWrite(task);
@@ -426,6 +430,7 @@ public class DownloadService
             if (!string.IsNullOrEmpty(fallbackProvider) &&
                 !fallbackProvider.Equals("None", StringComparison.OrdinalIgnoreCase) &&
                 !fallbackProvider.Equals(originalProvider, StringComparison.OrdinalIgnoreCase) &&
+                !task.FailedProviders.Contains(fallbackProvider) &&
                 task.Status == DownloadStatus.Failed)
             {
                 _logger.LogInformation(
