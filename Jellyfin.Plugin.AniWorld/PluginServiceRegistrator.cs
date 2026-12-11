@@ -21,13 +21,25 @@ public class PluginServiceRegistrator : IPluginServiceRegistrator
     /// <inheritdoc />
     public void RegisterServices(IServiceCollection serviceCollection, IServerApplicationHost applicationHost)
     {
-        serviceCollection.AddHttpClient("CoverImages", c => c.Timeout = TimeSpan.FromSeconds(15))
+        serviceCollection.AddHttpClient("CoverImages", c =>
+            {
+                c.Timeout = TimeSpan.FromSeconds(15);
+                c.DefaultRequestHeaders.UserAgent.ParseAdd(
+                    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36");
+            })
             .ConfigurePrimaryHttpMessageHandler(services =>
             {
-                var handler = ConfigureHandler(services);
-                if (handler is HttpClientHandler httpHandler) httpHandler.AllowAutoRedirect = false;
-                if (handler is SocketsHttpHandler socketsHandler) socketsHandler.AllowAutoRedirect = false;
-                return handler;
+                // Disable cookies so no session leaks across cover hosts; CurlImpersonateHandler
+                // already disables redirects by default (CURLOPT_FOLLOWLOCATION = 0).
+                var impersonate = ConfigureBrowserHandler(services, useCookies: false);
+                if (impersonate is CurlImpersonateHandler)
+                {
+                    return impersonate;
+                }
+
+                if (impersonate is HttpClientHandler httpHandler) httpHandler.AllowAutoRedirect = false;
+                if (impersonate is SocketsHttpHandler socketsHandler) socketsHandler.AllowAutoRedirect = false;
+                return impersonate;
             });
         serviceCollection.AddHttpClient("AniWorld", c => c.Timeout = TimeSpan.FromSeconds(HttpClientTimeoutSeconds))
             .ConfigurePrimaryHttpMessageHandler(ConfigureHandler);
@@ -44,11 +56,11 @@ public class PluginServiceRegistrator : IPluginServiceRegistrator
         // fingerprint) when the native library is available; otherwise it falls
         // back to the regular handler like the other providers.
         serviceCollection.AddHttpClient("Moflix", c => c.Timeout = TimeSpan.FromSeconds(HttpClientTimeoutSeconds))
-            .ConfigurePrimaryHttpMessageHandler(ConfigureMoflixHandler);
+            .ConfigurePrimaryHttpMessageHandler(services => ConfigureBrowserHandler(services));
         serviceCollection.AddHttpClient("AnimeKai", c => c.Timeout = TimeSpan.FromSeconds(HttpClientTimeoutSeconds))
-            .ConfigurePrimaryHttpMessageHandler(ConfigureHandler);
+            .ConfigurePrimaryHttpMessageHandler(services => ConfigureBrowserHandler(services));
         serviceCollection.AddHttpClient("NineAnime", c => c.Timeout = TimeSpan.FromSeconds(HttpClientTimeoutSeconds))
-            .ConfigurePrimaryHttpMessageHandler(ConfigureHandler);
+            .ConfigurePrimaryHttpMessageHandler(services => ConfigureBrowserHandler(services));
         serviceCollection.AddSingleton<AniWorldService>();
         serviceCollection.AddSingleton<StoService>();
         serviceCollection.AddSingleton<FilmoService>();
@@ -71,11 +83,11 @@ public class PluginServiceRegistrator : IPluginServiceRegistrator
         serviceCollection.AddSingleton<IStreamExtractor, NineAnimeZExtractor>();
     }
 
-    private static HttpMessageHandler ConfigureMoflixHandler(IServiceProvider services)
+    private static HttpMessageHandler ConfigureBrowserHandler(IServiceProvider services, bool useCookies = true)
     {
         var proxyUrl = Plugin.Instance?.Configuration?.ProxyUrl;
         var logger = services.GetService<ILogger<CurlImpersonateHandler>>();
-        var impersonate = CurlImpersonateHandler.TryCreate(proxyUrl, logger);
+        var impersonate = CurlImpersonateHandler.TryCreate(proxyUrl, logger, useCookies);
         if (impersonate != null)
         {
             return impersonate;

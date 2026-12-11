@@ -253,11 +253,18 @@ public class AniWorldController : ControllerBase
         try
         {
             using var request = new HttpRequestMessage(HttpMethod.Get, url);
+            if (Uri.TryCreate(url, UriKind.Absolute, out var coverUri)
+                && coverUri.Host.Contains("9anime.mov", StringComparison.OrdinalIgnoreCase))
+            {
+                request.Headers.TryAddWithoutValidation("Referer", "https://9anime.mov/");
+            }
+
             using var response = await _httpClientFactory.CreateClient("CoverImages")
                 .SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken)
                 .ConfigureAwait(false);
             if (!response.IsSuccessStatusCode)
             {
+                _logger.LogWarning("Cover image fetch returned HTTP {Status} for {Url}", (int)response.StatusCode, url);
                 return StatusCode((int)response.StatusCode);
             }
 
@@ -490,8 +497,16 @@ public class AniWorldController : ControllerBase
 
         var resolvedSource = ResolveSource(source, url);
         var service = GetService(resolvedSource);
-        var result = await service.GetEpisodeDetailsAsync(url, cancellationToken).ConfigureAwait(false);
-        return Ok(result);
+        try
+        {
+            var result = await service.GetEpisodeDetailsAsync(url, cancellationToken).ConfigureAwait(false);
+            return Ok(result);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            _logger.LogWarning(ex, "Failed to load episode details ({Source}) for {Url}", resolvedSource, url);
+            return StatusCode(StatusCodes.Status502BadGateway, ex.Message);
+        }
     }
 
     /// <summary>

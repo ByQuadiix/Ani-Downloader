@@ -523,6 +523,9 @@ public class SearchResult
     /// <summary>Gets or sets the description.</summary>
     public string Description { get; set; } = string.Empty;
 
+    /// <summary>Gets or sets an optional cover image URL already known from search results.</summary>
+    public string CoverImageUrl { get; set; } = string.Empty;
+
     /// <summary>Gets or sets the source site ("aniworld" or "sto").</summary>
     public string Source { get; set; } = "aniworld";
 }

@@ -104,6 +104,7 @@ public sealed class CurlImpersonateHandler : HttpMessageHandler
 
     private readonly string _proxyUrl;
     private readonly int _timeoutMs;
+    private readonly bool _useCookies;
     private readonly WriteCb _writeDelegate = WriteCallback;
     private readonly HeaderCb _headerDelegate = HeaderCallback;
 
@@ -120,7 +121,7 @@ public sealed class CurlImpersonateHandler : HttpMessageHandler
         public byte[] CopyBuf { get; } = new byte[8192];
     }
 
-    private CurlImpersonateHandler(string libraryPath, string? proxyUrl, int timeoutMs)
+    private CurlImpersonateHandler(string libraryPath, string? proxyUrl, int timeoutMs, bool useCookies)
     {
         lock (InitLock)
         {
@@ -152,6 +153,7 @@ public sealed class CurlImpersonateHandler : HttpMessageHandler
 
         _proxyUrl = proxyUrl ?? string.Empty;
         _timeoutMs = timeoutMs;
+        _useCookies = useCookies;
     }
 
     /// <summary>
@@ -159,9 +161,10 @@ public sealed class CurlImpersonateHandler : HttpMessageHandler
     /// </summary>
     /// <param name="proxyUrl">Optional proxy to route through.</param>
     /// <param name="logger">Optional logger for diagnostics.</param>
+    /// <param name="useCookies">Whether to persist and send Set-Cookie values across requests.</param>
     /// <returns>A handler, or <c>null</c> if the platform is unsupported or the
     /// native library is missing or fails to load (caller should fall back).</returns>
-    public static CurlImpersonateHandler? TryCreate(string? proxyUrl, ILogger? logger = null)
+    public static CurlImpersonateHandler? TryCreate(string? proxyUrl, ILogger? logger = null, bool useCookies = true)
     {
         if (!IsSupportedPlatform())
         {
@@ -177,7 +180,7 @@ public sealed class CurlImpersonateHandler : HttpMessageHandler
 
         try
         {
-            var handler = new CurlImpersonateHandler(libraryPath, proxyUrl, timeoutMs: 45_000);
+            var handler = new CurlImpersonateHandler(libraryPath, proxyUrl, timeoutMs: 45_000, useCookies: useCookies);
             logger?.LogInformation("Using curl-impersonate ({Profile}) via {Lib} for browser-fingerprinted sites", TargetProfile, libraryPath);
             return handler;
         }
@@ -328,10 +331,13 @@ public sealed class CurlImpersonateHandler : HttpMessageHandler
                 }
 
                 // Cookies accumulated from earlier responses (session + XSRF).
-                var cookie = string.Join("; ", CookiePairs());
-                if (cookie.Length > 0)
+                if (_useCookies)
                 {
-                    Check(curl_easy_setopt_str(curl, CURLOPT_COOKIE, cookie), "setopt COOKIE");
+                    var cookie = string.Join("; ", CookiePairs());
+                    if (cookie.Length > 0)
+                    {
+                        Check(curl_easy_setopt_str(curl, CURLOPT_COOKIE, cookie), "setopt COOKIE");
+                    }
                 }
 
                 // Request body.
@@ -390,7 +396,10 @@ public sealed class CurlImpersonateHandler : HttpMessageHandler
                 var value = line[(idx + 1)..].Trim();
                 if (name.Equals("Set-Cookie", StringComparison.OrdinalIgnoreCase))
                 {
-                    StoreSetCookie(value);
+                    if (_useCookies)
+                    {
+                        StoreSetCookie(value);
+                    }
                 }
                 else
                 {

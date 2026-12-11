@@ -36,8 +36,12 @@ public class NineAnimeService : StreamingSiteService
         @"<span\b[^>]*class=""[^""]*\bac-type\b[^""]*""[^>]*>(?<type>[^<]+)</span>",
         RegexOptions.IgnoreCase | RegexOptions.Compiled);
 
+    private static readonly Regex ImgDataSrcPattern = new(
+        @"<img\b[^>]*\bdata-src=""(?<src>(?!data:)[^""]+)""",
+        RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
     private static readonly Regex ImgSrcPattern = new(
-        @"<img\b[^>]*\b(?:data-src|src)=""(?<src>[^""]+)""",
+        @"<img\b[^>]*\bsrc=""(?<src>(?!data:)[^""]+)""",
         RegexOptions.IgnoreCase | RegexOptions.Compiled);
 
     private static readonly Regex WatchHrefPattern = new(
@@ -69,7 +73,7 @@ public class NineAnimeService : StreamingSiteService
         RegexOptions.IgnoreCase | RegexOptions.Compiled);
 
     private static readonly Regex ServerButtonPattern = new(
-        @"<div\b(?<attrs>[^>]*\bclass=""[^""]*\bas-server-btn\b[^""]*""[^>]*)>",
+        @"<(?:div|button|span|a)\b(?<attrs>[^>]*\bdata-url=""https?://[^""]+""[^>]*)>",
         RegexOptions.Singleline | RegexOptions.IgnoreCase | RegexOptions.Compiled);
 
     private static readonly Regex DataAttrPattern = new(
@@ -153,6 +157,7 @@ public class NineAnimeService : StreamingSiteService
             Title = c.Title,
             Url = c.Url,
             Description = c.Type,
+            CoverImageUrl = c.CoverImageUrl,
             Source = SourceName,
         }).ToList();
     }
@@ -425,7 +430,12 @@ public class NineAnimeService : StreamingSiteService
                 continue;
             }
 
-            var imgMatch = ImgSrcPattern.Match(body);
+            var imgMatch = ImgDataSrcPattern.Match(body);
+            if (!imgMatch.Success)
+            {
+                imgMatch = ImgSrcPattern.Match(body);
+            }
+
             var cover = imgMatch.Success ? ResolveUrl(imgMatch.Groups["src"].Value) : string.Empty;
 
             var typeMatch = CardTypePattern.Match(body);

@@ -452,7 +452,11 @@ export default function (view, params) {
                 var source = item.Source || 'aniworld';
                 var cardId = 'aw-sr-' + idx;
                 html += '<div class="aw-browse-card" id="' + cardId + '" onclick="window.AW.showSeries(\'' + encodeURIComponent(item.Url) + '\', \'' + escJs(item.Title) + '\', \'' + escJs(source) + '\')">';
-                html += '<div class="aw-browse-cover aw-cover-placeholder" id="' + cardId + '-cover"></div>';
+                if (item.CoverImageUrl) {
+                    html += '<img class="aw-browse-cover" src="' + esc(coverUrl(item.CoverImageUrl)) + '" alt="' + esc(item.Title) + '" loading="lazy" onerror="this.style.display=\'none\'" />';
+                } else {
+                    html += '<div class="aw-browse-cover aw-cover-placeholder" id="' + cardId + '-cover"></div>';
+                }
                 var badgeCls = badgeClass(source);
                 html += '<img class="' + badgeCls + '" src="' + siteLogoUrl(source) + '" onerror="this.style.display=\'none\'" />';
                 html += '<div class="aw-browse-info aw-browse-info-solo">';
@@ -462,9 +466,11 @@ export default function (view, params) {
             html += '</div>';
             content.innerHTML = html;
 
-            // Lazy-load all covers in parallel (no stagger)
+            // Lazy-load missing covers in parallel for providers whose search doesn't return them
             results.forEach(function (item, idx) {
-                AW.fetchSearchCover(item.Url, item.Source || 'aniworld', 'aw-sr-' + idx, myGen);
+                if (!item.CoverImageUrl) {
+                    AW.fetchSearchCover(item.Url, item.Source || 'aniworld', 'aw-sr-' + idx, myGen);
+                }
             });
         },
 
@@ -656,9 +662,10 @@ export default function (view, params) {
             episodes.forEach(function (ep) {
                 var label = ep.IsMovie ? 'Movie ' + ep.Number : ep.Number;
                 var epId = 'ep-' + ep.Number + '-' + (ep.IsMovie ? 'movie' : 'ep');
+                var hasEpisodeTitles = source !== 'nineanime';
                 html += '<div class="aw-ep" id="' + epId + '">';
                 html += '<span class="aw-ep-num">' + label + '</span>';
-                html += '<span class="aw-ep-title" id="' + epId + '-title">Loading...</span>';
+                html += '<span class="aw-ep-title" id="' + epId + '-title">' + (hasEpisodeTitles ? 'Loading...' : '\u2014') + '</span>';
                 html += '<span class="aw-ep-downloaded" id="' + epId + '-dl" style="display:none"></span>';
                 html += '<div class="aw-ep-actions">';
                 html += '<button class="aw-btn aw-btn-primary aw-btn-sm" onclick="window.AW.downloadEpisode(\'' + encodeURIComponent(ep.Url) + '\')"><i class="fa-solid fa-download"></i> Download</button>';
@@ -675,7 +682,9 @@ export default function (view, params) {
                 var epId = 'ep-' + ep.Number + '-' + (ep.IsMovie ? 'movie' : 'ep');
                 setTimeout(function () {
                     if (AW.seasonGeneration !== myGen) return;
-                    AW.fetchEpisodeTitle(ep.Url, epId, myGen);
+                    if (source !== 'nineanime') {
+                        AW.fetchEpisodeTitle(ep.Url, epId, myGen);
+                    }
                     AW.checkIsDownloaded(ep.Url, epId);
                 }, idx * 150);
             });
@@ -771,8 +780,8 @@ export default function (view, params) {
                 }
 
                 panel.innerHTML = html;
-            }).catch(function () {
-                panel.innerHTML = '<div style="color:#ef5350;padding:0.5em">Failed to load providers.</div>';
+            }).catch(function (err) {
+                panel.innerHTML = '<div style="color:#ef5350;padding:0.5em">Failed to load providers: ' + esc(errMsg(err)) + '</div>';
             });
         },
 
