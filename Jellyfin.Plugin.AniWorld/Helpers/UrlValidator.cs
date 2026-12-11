@@ -19,10 +19,9 @@ public static class UrlValidator
         "animekai.be", "www.animekai.be",
     };
 
-    private static readonly string[] AllowedCoverCdnHosts =
+    private static readonly string[] AllowedCoverHosts =
     {
         "cdn.myanimelist.net",
-        "s4.anilist.co",
     };
 
     /// <summary>
@@ -50,22 +49,14 @@ public static class UrlValidator
         }
 
         // Validate scheme (HTTPS required, unless custom base URL uses HTTP)
-        var customStoUrl = Plugin.Instance?.Configuration?.StoBaseUrl;
-        var customAnimeKaiUrl = Plugin.Instance?.Configuration?.AnimeKaiBaseUrl;
+        var customBaseUrl = Plugin.Instance?.Configuration?.StoBaseUrl;
         var allowHttp = false;
-        string? customStoHost = null;
-        string? customAnimeKaiHost = null;
+        string? customHost = null;
 
-        if (!string.IsNullOrWhiteSpace(customStoUrl) && Uri.TryCreate(customStoUrl, UriKind.Absolute, out var customStoUri))
+        if (!string.IsNullOrWhiteSpace(customBaseUrl) && Uri.TryCreate(customBaseUrl, UriKind.Absolute, out var customUri))
         {
-            customStoHost = customStoUri.Host.ToLowerInvariant();
-            allowHttp |= customStoUri.Scheme == Uri.UriSchemeHttp;
-        }
-
-        if (!string.IsNullOrWhiteSpace(customAnimeKaiUrl) && Uri.TryCreate(customAnimeKaiUrl, UriKind.Absolute, out var customAkUri))
-        {
-            customAnimeKaiHost = customAkUri.Host.ToLowerInvariant();
-            allowHttp |= customAkUri.Scheme == Uri.UriSchemeHttp;
+            customHost = customUri.Host.ToLowerInvariant();
+            allowHttp = customUri.Scheme == Uri.UriSchemeHttp;
         }
 
         if (uri.Scheme != Uri.UriSchemeHttps && !(allowHttp && uri.Scheme == Uri.UriSchemeHttp))
@@ -89,9 +80,8 @@ public static class UrlValidator
             return true;
         }
 
-        // Also allow custom configured base URL hosts
-        if ((customStoHost != null && host == customStoHost) ||
-            (customAnimeKaiHost != null && host == customAnimeKaiHost))
+        // Also allow the custom s.to base URL host
+        if (customHost != null && host == customHost)
         {
             return true;
         }
@@ -100,7 +90,8 @@ public static class UrlValidator
     }
 
     /// <summary>
-    /// Validates cover image URLs, allowing both streaming sites and known anime poster CDNs.
+    /// Validates a cover image URL. Accepts all streaming site URLs plus known cover CDNs
+    /// (such as MyAnimeList CDN used by animekai.be).
     /// </summary>
     public static bool IsValidCoverUrl(string url)
     {
@@ -109,13 +100,18 @@ public static class UrlValidator
             return true;
         }
 
-        if (!Uri.TryCreate(url, UriKind.Absolute, out var uri) || uri.Scheme != Uri.UriSchemeHttps)
+        if (string.IsNullOrWhiteSpace(url) || !Uri.TryCreate(url, UriKind.Absolute, out var uri))
+        {
+            return false;
+        }
+
+        if (uri.Scheme != Uri.UriSchemeHttps)
         {
             return false;
         }
 
         var host = uri.Host.ToLowerInvariant();
-        foreach (var allowed in AllowedCoverCdnHosts)
+        foreach (var allowed in AllowedCoverHosts)
         {
             if (host == allowed)
             {
@@ -173,13 +169,6 @@ public static class UrlValidator
             return "animekai";
         }
 
-        string? customAnimeKaiHost = null;
-        var customAkUrl = Plugin.Instance?.Configuration?.AnimeKaiBaseUrl;
-        if (!string.IsNullOrWhiteSpace(customAkUrl) && Uri.TryCreate(customAkUrl, UriKind.Absolute, out var customAkUri))
-        {
-            customAnimeKaiHost = customAkUri.Host.ToLowerInvariant();
-        }
-
         // Get custom s.to host for matching
         string? customStoHost = null;
         var customBaseUrl = Plugin.Instance?.Configuration?.StoBaseUrl;
@@ -200,11 +189,6 @@ public static class UrlValidator
             if (MegaKinoHostPattern.IsMatch(host))
             {
                 return "megakino";
-            }
-
-            if (customAnimeKaiHost != null && host == customAnimeKaiHost)
-            {
-                return "animekai";
             }
         }
 

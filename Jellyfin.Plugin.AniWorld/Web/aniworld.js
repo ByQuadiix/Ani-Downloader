@@ -547,8 +547,7 @@ export default function (view, params) {
                 html += '<div class="aw-series-actions">';
                 html += '<select id="aw-season-select" class="aw-season-select" title="Select season" onchange="window.AW.loadSeason(this.value)">';
                 series.Seasons.forEach(function (season) {
-                    var label = season.Number === 0 ? '\uD83C\uDFAC Movie' : 'Season ' + esc(String(season.Number));
-                    html += '<option value="' + encodeURIComponent(season.Url) + '">' + label + '</option>';
+                    html += '<option value="' + encodeURIComponent(season.Url) + '">Season ' + esc(String(season.Number)) + '</option>';
                 });
                 if (series.MoviesUrl) {
                     html += '<option value="' + encodeURIComponent(series.MoviesUrl) + '">\uD83C\uDFAC Movies</option>';
@@ -1226,7 +1225,7 @@ export default function (view, params) {
 
         // ── Watched series ──
         // Only series providers have a "latest season" to watch; movie providers are skipped.
-        WATCHABLE_SOURCES: ['aniworld', 'sto', 'animekai'],
+        WATCHABLE_SOURCES: ['aniworld', 'sto'],
 
         checkWatchStatus: function (seriesUrl, seriesTitle) {
             var container = view.querySelector('#aw-watch-action');
@@ -1473,7 +1472,7 @@ export default function (view, params) {
             filmpalast: sources.filmpalast === true,
             megakino: sources.megakino === true,
             moflix: sources.moflix === true,
-            animekai: sources.animekai !== false
+            animekai: sources.animekai === true
         };
         AW.buildProviderControl();
         AW.showCurrentView();
