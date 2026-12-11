@@ -61,12 +61,6 @@ public class PluginConfiguration : BasePluginConfiguration
     public string StoBaseUrl { get; set; } = string.Empty;
 
     /// <summary>
-    /// Gets or sets a custom base URL for AnimeKai (e.g. "https://animekai.be").
-    /// Leave empty to use the default "https://animekai.be".
-    /// </summary>
-    public string AnimeKaiBaseUrl { get; set; } = string.Empty;
-
-    /// <summary>
     /// Gets or sets the dedicated download path for movies across all sources.
     /// Leave empty to use the normal per-site/per-language download paths.
     /// </summary>
@@ -147,7 +141,7 @@ public class PluginConfiguration : BasePluginConfiguration
     };
 
     /// <summary>
-    /// Gets or sets the AnimeKai (animekai.be) downloader configuration.
+    /// Gets or sets the animekai.be (anime) downloader configuration.
     /// </summary>
     public SiteDownloaderConfig AnimeKaiConfig { get; set; } = new()
     {

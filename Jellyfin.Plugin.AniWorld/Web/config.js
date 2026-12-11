@@ -111,8 +111,7 @@ export default function (view, params) {
             // AnimeKai
             var animeKai = config.AnimeKaiConfig || {};
             var animeKaiFallback = animeKai.DownloadPath || '';
-            view.querySelector('#chkAnimeKaiEnabled').checked = animeKai.Enabled !== false;
-            view.querySelector('#txtAnimeKaiBaseUrl').value = config.AnimeKaiBaseUrl || '';
+            view.querySelector('#chkAnimeKaiEnabled').checked = animeKai.Enabled === true;
             view.querySelector('#txtAnimeKaiPath2').value = animeKai.DownloadPath2 || animeKaiFallback;
             view.querySelector('#txtAnimeKaiPath1').value = animeKai.DownloadPath1 || '';
             view.querySelector('#selAnimeKaiLanguage').value = animeKai.PreferredLanguage || '2';
@@ -210,9 +209,8 @@ export default function (view, params) {
             // AnimeKai
             if (!config.AnimeKaiConfig) config.AnimeKaiConfig = {};
             config.AnimeKaiConfig.Enabled = view.querySelector('#chkAnimeKaiEnabled').checked;
-            config.AnimeKaiBaseUrl = view.querySelector('#txtAnimeKaiBaseUrl').value.trim();
-            config.AnimeKaiConfig.DownloadPath2 = view.querySelector('#txtAnimeKaiPath2').value.trim();
             config.AnimeKaiConfig.DownloadPath1 = view.querySelector('#txtAnimeKaiPath1').value.trim();
+            config.AnimeKaiConfig.DownloadPath2 = view.querySelector('#txtAnimeKaiPath2').value.trim();
             config.AnimeKaiConfig.DownloadPath = config.AnimeKaiConfig.DownloadPath2 || config.AnimeKaiConfig.DownloadPath1;
             config.AnimeKaiConfig.PreferredLanguage = view.querySelector('#selAnimeKaiLanguage').value;
             config.AnimeKaiConfig.PreferredProvider = view.querySelector('#selAnimeKaiProvider').value;

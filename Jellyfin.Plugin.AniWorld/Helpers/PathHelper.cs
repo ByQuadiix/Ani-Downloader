@@ -73,17 +73,17 @@ public static class PathHelper
         RegexOptions.Compiled | RegexOptions.IgnoreCase);
 
     /// <summary>
-    /// Regex to extract the episode number from an AnimeKai URL (/watch/{slug}/ep-{N}).
+    /// Regex to extract the episode number from an animekai.be episode URL (/watch/{slug}/ep-{n}).
     /// </summary>
     public static readonly Regex AnimeKaiEpisodeFromUrl = new(
-        @"/watch/[^/?#]+/ep-(?<episode>\d+)",
+        @"animekai\.be/watch/[^/]+/ep-(?<episode>\d+)",
         RegexOptions.Compiled | RegexOptions.IgnoreCase);
 
     /// <summary>
-    /// Regex to match an AnimeKai movie marker (#akmovie).
+    /// Regex to match an animekai.be movie URL (/watch/{slug} with no trailing /ep-{n}).
     /// </summary>
     public static readonly Regex AnimeKaiMovieFromUrl = new(
-        @"#akmovie$",
+        @"animekai\.be/watch/[\w-]+(?!/ep-\d+)(?:$|[?#])",
         RegexOptions.Compiled | RegexOptions.IgnoreCase);
 
     /// <summary>
@@ -174,11 +174,6 @@ public static class PathHelper
             return (1, int.Parse(megaKinoMatch.Groups["episode"].Value));
         }
 
-        if (AnimeKaiMovieFromUrl.IsMatch(url))
-        {
-            return (0, 0);
-        }
-
         var animeKaiMatch = AnimeKaiEpisodeFromUrl.Match(url);
         if (animeKaiMatch.Success)
         {
@@ -255,13 +250,7 @@ public static class PathHelper
             return Path.Combine(basePath, safeName, "Season 01", fileName);
         }
 
-        // Movies on filmo.to / filmpalast.to / megakino / moflix / animekai
-        if (IsMovieSiteUrl(episodeUrl))
-        {
-            return BuildMoviePath(basePath, safeName, ".mkv");
-        }
-
-        // AnimeKai series episodes: /watch/{slug}/ep-{n} (always season 1 per watch entry)
+        // AnimeKai episodes: /watch/{slug}/ep-{n} (season 1)
         var animeKaiMatch = AnimeKaiEpisodeFromUrl.Match(episodeUrl);
         if (animeKaiMatch.Success)
         {
@@ -269,6 +258,12 @@ public static class PathHelper
             var fileName = $"{safeName} - S01E{episode:D2}.mkv";
 
             return Path.Combine(basePath, safeName, "Season 01", fileName);
+        }
+
+        // Movies on filmo.to / filmpalast.to / megakino / moflix
+        if (IsMovieSiteUrl(episodeUrl))
+        {
+            return BuildMoviePath(basePath, safeName, ".mkv");
         }
 
         // Fallback: use slug + timestamp

@@ -89,7 +89,7 @@
                         <i class="fa-solid fa-play" aria-hidden="true"></i><span>Moflix</span>
                     </button>
                     <button type="button" class="awcfg-tab" role="tab" data-pane="animekai" aria-selected="false">
-                        <i class="fa-solid fa-dragon" aria-hidden="true"></i><span>AnimeKai</span>
+                        <i class="fa-solid fa-torii-gate" aria-hidden="true"></i><span>AnimeKai</span>
                     </button>
                 </div>
 
@@ -660,7 +660,7 @@
                     <!-- AnimeKai (animekai.be) -->
                     <section class="awcfg-pane" data-pane="animekai" role="tabpanel" aria-label="AnimeKai" hidden>
                     <div class="verticalSection">
-                        <h3 class="sectionTitle">AnimeKai (animekai.be)</h3>
+                        <h3 class="sectionTitle">AnimeKai (animekai.be) — Anime</h3>
 
                         <div class="checkboxContainer checkboxContainer-withDescription">
                             <label>
@@ -668,16 +668,7 @@
                                 <span>Enable AnimeKai Downloader</span>
                             </label>
                             <div class="fieldDescription checkboxFieldDescription">
-                                Enable searching and downloading anime from AnimeKai (English Sub &amp; English Dub).
-                            </div>
-                        </div>
-
-                        <div class="inputContainer">
-                            <label class="inputLabel" for="txtAnimeKaiBaseUrl">Custom Base URL</label>
-                            <input is="emby-input" type="text" id="txtAnimeKaiBaseUrl"
-                                   placeholder="https://animekai.be" />
-                            <div class="fieldDescription">
-                                Override the AnimeKai base URL if the domain changes. Leave empty to use the default (https://animekai.be).
+                                Enable searching and downloading anime from animekai.be.
                             </div>
                         </div>
 
@@ -686,8 +677,7 @@
                             <input is="emby-input" type="text" id="txtAnimeKaiPath2"
                                    placeholder="/media/anime" />
                             <div class="fieldDescription">
-                                Base directory for English Sub downloads. Files will be organized as:
-                                <code>Path/SeriesName/Season 01/SeriesName - S01EXX.mkv</code>
+                                Base directory for English Sub downloads (VTT subtitles are saved alongside the video).
                             </div>
                         </div>
 
@@ -703,8 +693,8 @@
                         <div class="inputContainer">
                             <label class="inputLabel" for="selAnimeKaiLanguage">Preferred Language</label>
                             <select is="emby-select" id="selAnimeKaiLanguage">
-                                <option value="2">English Sub (Eng Sub)</option>
-                                <option value="1">English Dub (English)</option>
+                                <option value="2">English Sub (Soft Sub)</option>
+                                <option value="1">English Dub</option>
                             </select>
                             <div class="fieldDescription">Default language for AnimeKai downloads.</div>
                         </div>
@@ -713,10 +703,6 @@
                             <label class="inputLabel" for="selAnimeKaiProvider">Preferred Provider</label>
                             <select is="emby-select" id="selAnimeKaiProvider">
                                 <option value="MegaPlay">MegaPlay (recommended)</option>
-                                <option value="VOE">VOE</option>
-                                <option value="Filemoon">Filemoon</option>
-                                <option value="Vidmoly">Vidmoly</option>
-                                <option value="Vidoza">Vidoza</option>
                             </select>
                             <div class="fieldDescription">Default streaming provider for AnimeKai.</div>
                         </div>
@@ -726,10 +712,6 @@
                             <select is="emby-select" id="selAnimeKaiFallback">
                                 <option value="">None (no fallback)</option>
                                 <option value="MegaPlay">MegaPlay</option>
-                                <option value="VOE">VOE</option>
-                                <option value="Filemoon">Filemoon</option>
-                                <option value="Vidmoly">Vidmoly</option>
-                                <option value="Vidoza">Vidoza</option>
                             </select>
                             <div class="fieldDescription">
                                 If all retries with the preferred provider fail, the download will be retried

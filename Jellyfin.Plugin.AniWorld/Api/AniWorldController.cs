@@ -209,7 +209,7 @@ public class AniWorldController : ControllerBase
             filmpalast = config?.FilmPalastConfig.Enabled ?? false,
             megakino = config?.MegaKinoConfig.Enabled ?? false,
             moflix = config?.MoflixConfig.Enabled ?? false,
-            animekai = config?.AnimeKaiConfig.Enabled ?? true,
+            animekai = config?.AnimeKaiConfig.Enabled ?? false,
             aniWorldOnlyGerman = config?.AniWorldConfig.OnlyGermanLanguages ?? false,
             proxyCoverImages = config?.ProxyCoverImages ?? true,
             maintenanceMode = config?.MaintenanceMode ?? false,
@@ -385,12 +385,12 @@ public class AniWorldController : ControllerBase
                 }
             }
 
-            if (config?.AnimeKaiConfig.Enabled != false)
+            if (config?.AnimeKaiConfig.Enabled == true)
             {
                 try
                 {
-                    var akResults = await _animeKaiService.SearchAsync(query, cancellationToken).ConfigureAwait(false);
-                    results.AddRange(akResults);
+                    var animeKaiResults = await _animeKaiService.SearchAsync(query, cancellationToken).ConfigureAwait(false);
+                    results.AddRange(animeKaiResults);
                 }
                 catch (Exception ex)
                 {
@@ -989,24 +989,30 @@ public class AniWorldController : ControllerBase
     [AllowAnonymous]
     public ActionResult GetFlag(string lang, string? source = null)
     {
-        var isAnimeKai = string.Equals(source, "animekai", StringComparison.OrdinalIgnoreCase);
         var isDub = string.Equals(source, "sto", StringComparison.OrdinalIgnoreCase)
             || string.Equals(source, "filmo", StringComparison.OrdinalIgnoreCase)
             || string.Equals(source, "filmpalast", StringComparison.OrdinalIgnoreCase)
             || string.Equals(source, "megakino", StringComparison.OrdinalIgnoreCase)
             || string.Equals(source, "moflix", StringComparison.OrdinalIgnoreCase);
 
-        string? resourceName = lang switch
-        {
-            "1" => isAnimeKai
-                ? "Jellyfin.Plugin.AniWorld.Web.english.svg"
-                : "Jellyfin.Plugin.AniWorld.Web.german.svg",
-            "2" => isDub
-                ? "Jellyfin.Plugin.AniWorld.Web.english.svg"
-                : "Jellyfin.Plugin.AniWorld.Web.japanese-english.svg",
-            "3" => "Jellyfin.Plugin.AniWorld.Web.japanese-german.svg",
-            _ => null
-        };
+        var isAnimeKai = string.Equals(source, "animekai", StringComparison.OrdinalIgnoreCase);
+
+        string? resourceName = isAnimeKai
+            ? lang switch
+            {
+                "1" => "Jellyfin.Plugin.AniWorld.Web.english.svg",
+                "2" => "Jellyfin.Plugin.AniWorld.Web.japanese-english.svg",
+                _ => null
+            }
+            : lang switch
+            {
+                "1" => "Jellyfin.Plugin.AniWorld.Web.german.svg",
+                "2" => isDub
+                    ? "Jellyfin.Plugin.AniWorld.Web.english.svg"
+                    : "Jellyfin.Plugin.AniWorld.Web.japanese-english.svg",
+                "3" => "Jellyfin.Plugin.AniWorld.Web.japanese-german.svg",
+                _ => null
+            };
 
         if (resourceName == null)
         {
@@ -1157,7 +1163,7 @@ public class AniWorldController : ControllerBase
 
         if (!UrlValidator.IsValidUrl(request.SeriesUrl))
         {
-            return BadRequest("Invalid URL. Only supported streaming site URLs are accepted.");
+            return BadRequest("Invalid URL. Only https://aniworld.to and https://s.to URLs are accepted.");
         }
 
         var source = ResolveSource(request.Source, request.SeriesUrl);
@@ -1241,13 +1247,10 @@ public class AniWorldController : ControllerBase
 
             try
             {
-                var source = entry.Source ?? "aniworld";
-                StreamingSiteService service = source.ToLowerInvariant() switch
-                {
-                    "sto" => _stoService,
-                    "animekai" => _animeKaiService,
-                    _ => _aniWorldService,
-                };
+                var source = entry.Source;
+                StreamingSiteService service = string.Equals(source, "sto", StringComparison.OrdinalIgnoreCase)
+                    ? _stoService
+                    : _aniWorldService;
 
                 var seriesInfo = await service.GetSeriesInfoAsync(entry.SeriesUrl, cancellationToken)
                     .ConfigureAwait(false);

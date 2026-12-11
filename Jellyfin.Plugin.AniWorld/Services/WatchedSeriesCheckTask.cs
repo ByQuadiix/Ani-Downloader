@@ -129,13 +129,12 @@ public class WatchedSeriesCheckTask : IScheduledTask
         PluginConfiguration config,
         CancellationToken cancellationToken)
     {
-        var source = entry.Source ?? "aniworld";
-        StreamingSiteService service = source.ToLowerInvariant() switch
-        {
-            "sto" => _stoService,
-            "animekai" => _animeKaiService,
-            _ => _aniWorldService,
-        };
+        var source = entry.Source;
+        StreamingSiteService service = string.Equals(source, "sto", StringComparison.OrdinalIgnoreCase)
+            ? _stoService
+            : string.Equals(source, "animekai", StringComparison.OrdinalIgnoreCase)
+                ? _animeKaiService
+                : _aniWorldService;
 
         // Fetch series info to get the season list
         var seriesInfo = await service.GetSeriesInfoAsync(entry.SeriesUrl, cancellationToken)
