@@ -22,6 +22,7 @@ public static class UrlValidator
     private static readonly string[] AllowedCoverHosts =
     {
         "cdn.myanimelist.net",
+        "s4.anilist.co",
     };
 
     /// <summary>

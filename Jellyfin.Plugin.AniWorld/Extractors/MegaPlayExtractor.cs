@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Net.Http;
 using System.Security.Cryptography;
 using System.Text;
@@ -29,8 +30,22 @@ public class MegaPlayExtractor : IStreamExtractor
     /// </summary>
     public const string RequiredOrigin = "https://megaplay.buzz";
 
+    /// <summary>
+    /// User-Agent header paired with <see cref="RequiredReferer"/> for CDN requests.
+    /// </summary>
+    public const string BrowserUserAgent =
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
+
     private const string DefaultEncKey = "i?LMTAx0Q6,:}50U";
     private const string DefaultEncIv = "W0;27ToaUpl_P%'c";
+
+    private static readonly Regex BandwidthPattern = new(
+        @"BANDWIDTH=(\d+)",
+        RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
+    private static readonly Regex MediaAttributePattern = new(
+        @"(?<key>[A-Z0-9\-]+)=(?:""(?<quoted>[^""]*)""|(?<bare>[^,\s]+))",
+        RegexOptions.Compiled);
 
     private static readonly Regex PlayerDataIdPattern = new(
         @"id=""megaplay-player""[^>]*\bdata-id=""(?<id>\d+)""",
@@ -210,9 +225,15 @@ public class MegaPlayExtractor : IStreamExtractor
                 }
             }
 
+            var isDub = embedUri.AbsolutePath.TrimEnd('/').EndsWith("/dub", StringComparison.OrdinalIgnoreCase);
+            var (videoUrl, audioUrl) = await ResolveVariantAndAudioAsync(
+                streamUrl, RequiredReferer, RequiredOrigin, isDub, cancellationToken).ConfigureAwait(false);
+
             return new MegaPlayExtractionResult
             {
-                StreamUrl = streamUrl,
+                StreamUrl = videoUrl,
+                AudioUrl = audioUrl,
+                AudioLanguage = isDub ? "eng" : "jpn",
                 Subtitles = subtitles,
             };
         }
@@ -221,6 +242,132 @@ public class MegaPlayExtractor : IStreamExtractor
             _logger.LogError(ex, "Failed to extract MegaPlay direct link from {Url}", embedUrl);
             return null;
         }
+    }
+
+    private async Task<(string VideoUrl, string? AudioUrl)> ResolveVariantAndAudioAsync(
+        string masterPlaylistUrl,
+        string referer,
+        string origin,
+        bool isDub,
+        CancellationToken cancellationToken)
+    {
+        try
+        {
+            using var req = new HttpRequestMessage(HttpMethod.Get, masterPlaylistUrl);
+            req.Headers.Add("Referer", referer);
+            req.Headers.Add("Origin", origin);
+
+            using var resp = await _httpClient.SendAsync(req, cancellationToken).ConfigureAwait(false);
+            if (!resp.IsSuccessStatusCode)
+            {
+                return (masterPlaylistUrl, null);
+            }
+
+            var playlist = await resp.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
+            if (!playlist.Contains("#EXT-X-STREAM-INF", StringComparison.OrdinalIgnoreCase))
+            {
+                return (masterPlaylistUrl, null);
+            }
+
+            var baseUri = new Uri(masterPlaylistUrl);
+            var lines = playlist.Split(new[] { "\r\n", "\n" }, StringSplitOptions.RemoveEmptyEntries);
+
+            string? bestVideoUri = null;
+            long bestBandwidth = -1;
+            var audioTracks = new List<(string Lang, string Name, bool IsDefault, string Uri)>();
+
+            for (int i = 0; i < lines.Length; i++)
+            {
+                var line = lines[i].Trim();
+
+                if (line.StartsWith("#EXT-X-MEDIA:", StringComparison.OrdinalIgnoreCase))
+                {
+                    var attrs = ParseHlsAttributes(line["#EXT-X-MEDIA:".Length..]);
+                    if (string.Equals(attrs.GetValueOrDefault("TYPE"), "AUDIO", StringComparison.OrdinalIgnoreCase) &&
+                        attrs.TryGetValue("URI", out var audioUri) &&
+                        !string.IsNullOrWhiteSpace(audioUri))
+                    {
+                        var lang = attrs.GetValueOrDefault("LANGUAGE") ?? string.Empty;
+                        var name = attrs.GetValueOrDefault("NAME") ?? string.Empty;
+                        var isDef = string.Equals(attrs.GetValueOrDefault("DEFAULT"), "YES", StringComparison.OrdinalIgnoreCase);
+                        audioTracks.Add((lang, name, isDef, new Uri(baseUri, audioUri).ToString()));
+                    }
+                }
+                else if (line.StartsWith("#EXT-X-STREAM-INF:", StringComparison.OrdinalIgnoreCase) && i + 1 < lines.Length)
+                {
+                    var nextLine = lines[i + 1].Trim();
+                    if (nextLine.StartsWith("#", StringComparison.Ordinal))
+                    {
+                        continue;
+                    }
+
+                    var bwMatch = BandwidthPattern.Match(line);
+                    var bw = bwMatch.Success && long.TryParse(bwMatch.Groups[1].Value, out var parsedBw) ? parsedBw : 0;
+                    if (bw > bestBandwidth || bestVideoUri == null)
+                    {
+                        bestBandwidth = bw;
+                        bestVideoUri = new Uri(baseUri, nextLine).ToString();
+                    }
+                }
+            }
+
+            var chosenVideo = bestVideoUri ?? masterPlaylistUrl;
+            if (audioTracks.Count == 0)
+            {
+                return (chosenVideo, null);
+            }
+
+            var chosenAudio = SelectAudioTrack(audioTracks, isDub);
+            return (chosenVideo, chosenAudio);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogDebug(ex, "MegaPlay: could not inspect master playlist {Url}; using directly", masterPlaylistUrl);
+            return (masterPlaylistUrl, null);
+        }
+    }
+
+    private static string SelectAudioTrack(
+        List<(string Lang, string Name, bool IsDefault, string Uri)> tracks,
+        bool isDub)
+    {
+        if (isDub)
+        {
+            var eng = tracks.FirstOrDefault(t =>
+                t.Lang.StartsWith("en", StringComparison.OrdinalIgnoreCase) ||
+                t.Name.Contains("english", StringComparison.OrdinalIgnoreCase));
+            if (!string.IsNullOrEmpty(eng.Uri))
+            {
+                return eng.Uri;
+            }
+        }
+        else
+        {
+            var jpn = tracks.FirstOrDefault(t =>
+                t.Lang.StartsWith("ja", StringComparison.OrdinalIgnoreCase) ||
+                t.Lang.StartsWith("jp", StringComparison.OrdinalIgnoreCase) ||
+                t.Name.Contains("japanese", StringComparison.OrdinalIgnoreCase));
+            if (!string.IsNullOrEmpty(jpn.Uri))
+            {
+                return jpn.Uri;
+            }
+        }
+
+        var def = tracks.FirstOrDefault(t => t.IsDefault);
+        return !string.IsNullOrEmpty(def.Uri) ? def.Uri : tracks[0].Uri;
+    }
+
+    private static Dictionary<string, string> ParseHlsAttributes(string input)
+    {
+        var dict = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        foreach (Match match in MediaAttributePattern.Matches(input))
+        {
+            var key = match.Groups["key"].Value;
+            var val = match.Groups["quoted"].Success ? match.Groups["quoted"].Value : match.Groups["bare"].Value;
+            dict[key] = val;
+        }
+
+        return dict;
     }
 
     private async Task<bool> RefreshKeysFromScriptAsync(string scriptUrl, CancellationToken cancellationToken)
@@ -318,6 +465,12 @@ public class MegaPlayExtractionResult
 {
     /// <summary>Gets or sets the direct HLS stream URL.</summary>
     public string StreamUrl { get; set; } = string.Empty;
+
+    /// <summary>Gets or sets an optional separate audio playlist URL (for demuxed HLS streams).</summary>
+    public string? AudioUrl { get; set; }
+
+    /// <summary>Gets or sets the ISO 639-2 audio language code (e.g. "jpn", "eng").</summary>
+    public string? AudioLanguage { get; set; }
 
     /// <summary>Gets or sets the available caption/subtitle tracks.</summary>
     public List<MegaPlaySubtitleTrack> Subtitles { get; set; } = new();

@@ -589,11 +589,15 @@ public class DownloadService
         task.Status = DownloadStatus.Extracting;
         _historyService.UpdateDownload(task);
         string? streamUrl;
+        string? audioUrl = null;
+        string? audioLanguage = null;
         List<MegaPlaySubtitleTrack>? megaPlaySubtitles = null;
         if (extractor is MegaPlayExtractor megaPlayExtractor)
         {
             var mpResult = await megaPlayExtractor.ExtractWithSubtitlesAsync(embedUrl, token).ConfigureAwait(false);
             streamUrl = mpResult?.StreamUrl;
+            audioUrl = mpResult?.AudioUrl;
+            audioLanguage = mpResult?.AudioLanguage;
             megaPlaySubtitles = mpResult?.Subtitles;
         }
         else
@@ -613,6 +617,13 @@ public class DownloadService
             throw new InvalidOperationException("Extracted stream URL is not a valid HTTP(S) URL");
         }
 
+        if (!string.IsNullOrEmpty(audioUrl) &&
+            (!Uri.TryCreate(audioUrl, UriKind.Absolute, out var audioUri) ||
+             (audioUri.Scheme != Uri.UriSchemeHttp && audioUri.Scheme != Uri.UriSchemeHttps)))
+        {
+            throw new InvalidOperationException("Extracted audio stream URL is not a valid HTTP(S) URL");
+        }
+
         _logger.LogInformation("Stream URL: {StreamUrl}", streamUrl);
 
         token.ThrowIfCancellationRequested();
@@ -628,7 +639,7 @@ public class DownloadService
             Directory.CreateDirectory(dir);
         }
 
-        await DownloadWithFfmpegAsync(task, token).ConfigureAwait(false);
+        await DownloadWithFfmpegAsync(task, audioUrl, audioLanguage, token).ConfigureAwait(false);
 
         VerifyDownloadedFile(task, token);
 
@@ -804,7 +815,7 @@ public class DownloadService
                 return null;
             }
 
-            var providerPriority = new[] { "VOE", "Filemoon", "Vidmoly", "Vidoza" };
+            var providerPriority = new[] { "VOE", "Filemoon", "Vidmoly", "Vidoza", "MegaPlay" };
             var extractorNames = _extractors.Select(e => e.ProviderName).ToHashSet(StringComparer.OrdinalIgnoreCase);
 
             bool IsExcluded(string name) =>
@@ -1079,6 +1090,8 @@ public class DownloadService
     /// </summary>
     private async Task DownloadWithFfmpegAsync(
         DownloadTask task,
+        string? audioUrl,
+        string? audioLanguage,
         CancellationToken cancellationToken)
     {
         var ffmpegPath = FindFfmpeg();
@@ -1091,65 +1104,50 @@ public class DownloadService
         // This prevents argument injection via crafted stream URLs or file paths.
         var startInfo = new ProcessStartInfo
         {
-            tempSubtitlePath = await TryDownloadSubtitleAsync(extraction, cancellationToken).ConfigureAwait(false);
-        }
+            FileName = ffmpegPath,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            UseShellExecute = false,
+            CreateNoWindow = true,
+        };
 
-        try
-        {
-            // Use ProcessStartInfo.ArgumentList for safe argument passing (no shell quoting issues).
-            // This prevents argument injection via crafted stream URLs or file paths.
-            var startInfo = new ProcessStartInfo
-            {
-                FileName = ffmpegPath,
-                RedirectStandardOutput = true,
-                RedirectStandardError = true,
-                UseShellExecute = false,
-                CreateNoWindow = true,
-            };
+        var isMegaPlay = string.Equals(task.Provider, "MegaPlay", StringComparison.OrdinalIgnoreCase);
+        var hlsCaps = isMegaPlay ? GetFfmpegHlsCapabilities(ffmpegPath) : null;
 
-            var hlsCaps = extraction.AllowAllHlsExtensions
-                ? GetFfmpegHlsCapabilities(ffmpegPath)
-                : null;
-
-            AddHttpInputOptions(startInfo.ArgumentList, extraction, hlsCaps);
-            startInfo.ArgumentList.Add("-i");
-            startInfo.ArgumentList.Add(extraction.StreamUrl);
-
-            var hasSeparateAudio = !string.IsNullOrEmpty(extraction.AudioUrl);
-            if (hasSeparateAudio)
-            {
-                AddHttpInputOptions(startInfo.ArgumentList, extraction, hlsCaps);
-                startInfo.ArgumentList.Add("-i");
-                startInfo.ArgumentList.Add(extraction.AudioUrl!);
-            }
-
-            var hasSubtitle = !string.IsNullOrEmpty(tempSubtitlePath);
-            if (hasSubtitle)
-            {
-                startInfo.ArgumentList.Add("-i");
-                startInfo.ArgumentList.Add(tempSubtitlePath!);
-            }
-
-        startInfo.ArgumentList.Add("-reconnect");
-        startInfo.ArgumentList.Add("1");
-        startInfo.ArgumentList.Add("-reconnect_streamed");
-        startInfo.ArgumentList.Add("1");
-        startInfo.ArgumentList.Add("-reconnect_delay_max");
-        startInfo.ArgumentList.Add("5");
-
-        if (string.Equals(task.Provider, "MegaPlay", StringComparison.OrdinalIgnoreCase))
-        {
-            startInfo.ArgumentList.Add("-headers");
-            startInfo.ArgumentList.Add(
-                $"Referer: {MegaPlayExtractor.RequiredReferer}\r\nOrigin: {MegaPlayExtractor.RequiredOrigin}\r\n");
-        }
-
+        AddHttpInputOptions(startInfo.ArgumentList, isMegaPlay, hlsCaps);
         startInfo.ArgumentList.Add("-i");
         startInfo.ArgumentList.Add(task.StreamUrl!);
-        startInfo.ArgumentList.Add("-c");
-        startInfo.ArgumentList.Add("copy");
+
+        var hasSeparateAudio = !string.IsNullOrEmpty(audioUrl);
+        if (hasSeparateAudio)
+        {
+            AddHttpInputOptions(startInfo.ArgumentList, isMegaPlay, hlsCaps);
+            startInfo.ArgumentList.Add("-i");
+            startInfo.ArgumentList.Add(audioUrl!);
+            startInfo.ArgumentList.Add("-map");
+            startInfo.ArgumentList.Add("0:v:0");
+            startInfo.ArgumentList.Add("-map");
+            startInfo.ArgumentList.Add("1:a:0");
+            startInfo.ArgumentList.Add("-c:v");
+            startInfo.ArgumentList.Add("copy");
+            startInfo.ArgumentList.Add("-c:a");
+            startInfo.ArgumentList.Add("copy");
+        }
+        else
+        {
+            startInfo.ArgumentList.Add("-c");
+            startInfo.ArgumentList.Add("copy");
+        }
+
         startInfo.ArgumentList.Add("-bsf:a");
         startInfo.ArgumentList.Add("aac_adtstoasc");
+
+        if (!string.IsNullOrEmpty(audioLanguage))
+        {
+            startInfo.ArgumentList.Add("-metadata:s:a:0");
+            startInfo.ArgumentList.Add($"language={audioLanguage}");
+        }
+
         startInfo.ArgumentList.Add("-y");
         startInfo.ArgumentList.Add(task.OutputPath);
 
@@ -1170,6 +1168,7 @@ public class DownloadService
         var durationPattern = new Regex(@"Duration:\s*(?<dur>\d+:\d+:\d+\.\d+)", RegexOptions.Compiled);
         var sizePattern = new Regex(@"size=\s*(?<size>\d+)kB", RegexOptions.Compiled);
         TimeSpan? totalDuration = null;
+        var stderrTail = new Queue<string>(15);
 
         var stderrTask = Task.Run(async () =>
         {
@@ -1178,42 +1177,17 @@ public class DownloadService
                 var line = await process.StandardError.ReadLineAsync(cancellationToken).ConfigureAwait(false);
                 if (line == null) continue;
 
-            _logger.LogDebug("Running ffmpeg for: {Url} -> {Path}", extraction.StreamUrl, task.OutputPath);
-
-            using var process = new Process { StartInfo = startInfo };
-            process.Start();
-
-            var progressPattern = new Regex(@"time=(?<time>\d+:\d+:\d+\.\d+)", RegexOptions.Compiled);
-            var durationPattern = new Regex(@"Duration:\s*(?<dur>\d+:\d+:\d+\.\d+)", RegexOptions.Compiled);
-            var sizePattern = new Regex(@"size=\s*(?<size>\d+)kB", RegexOptions.Compiled);
-            TimeSpan? totalDuration = null;
-            var stderrTail = new Queue<string>(15);
-
-            var stderrTask = Task.Run(async () =>
-            {
-                while (!process.StandardError.EndOfStream)
+                if (stderrTail.Count >= 15)
                 {
-                    var line = await process.StandardError.ReadLineAsync(cancellationToken).ConfigureAwait(false);
-                    if (line == null) continue;
+                    stderrTail.Dequeue();
+                }
 
-                    if (stderrTail.Count >= 15)
-                    {
-                        stderrTail.Dequeue();
-                    }
+                stderrTail.Enqueue(line);
 
-                    stderrTail.Enqueue(line);
-
-                    if (totalDuration == null)
-                    {
-                        var durMatch = durationPattern.Match(line);
-                        if (durMatch.Success && TimeSpan.TryParse(durMatch.Groups["dur"].Value, out var dur))
-                        {
-                            totalDuration = dur;
-                        }
-                    }
-
-                    var timeMatch = progressPattern.Match(line);
-                    if (timeMatch.Success && TimeSpan.TryParse(timeMatch.Groups["time"].Value, out var currentTime))
+                if (totalDuration == null)
+                {
+                    var durMatch = durationPattern.Match(line);
+                    if (durMatch.Success && TimeSpan.TryParse(durMatch.Groups["dur"].Value, out var dur))
                     {
                         totalDuration = dur;
                     }
@@ -1236,17 +1210,10 @@ public class DownloadService
             }
         }, cancellationToken);
 
-            if (process.ExitCode != 0)
-            {
-                var tailText = string.Join(" | ", stderrTail.Where(l => !string.IsNullOrWhiteSpace(l)).TakeLast(5));
-                if (!string.IsNullOrEmpty(tailText))
-                {
-                    _logger.LogWarning("ffmpeg exited with code {Code}. Tail output: {Output}", process.ExitCode, tailText);
-                    throw new InvalidOperationException($"ffmpeg exited with code {process.ExitCode}: {tailText}");
-                }
-
-                throw new InvalidOperationException($"ffmpeg exited with code {process.ExitCode}");
-            }
+        try
+        {
+            await process.WaitForExitAsync(cancellationToken).ConfigureAwait(false);
+            await stderrTask.ConfigureAwait(false);
         }
         catch (OperationCanceledException)
         {
@@ -1255,9 +1222,25 @@ public class DownloadService
                 process.Kill(entireProcessTree: true);
             }
 
+            throw;
+        }
+
+        if (process.ExitCode != 0)
+        {
+            var tailText = string.Join(" | ", stderrTail.Where(l => !string.IsNullOrWhiteSpace(l)).TakeLast(5));
+            if (!string.IsNullOrEmpty(tailText))
+            {
+                _logger.LogWarning("ffmpeg exited with code {Code}. Tail output: {Output}", process.ExitCode, tailText);
+                throw new InvalidOperationException($"ffmpeg exited with code {process.ExitCode}: {tailText}");
+            }
+
+            throw new InvalidOperationException($"ffmpeg exited with code {process.ExitCode}");
+        }
+    }
+
     private static void AddHttpInputOptions(
         IList<string> args,
-        StreamExtractionResult extraction,
+        bool isMegaPlay,
         FfmpegHlsCapabilities? hlsCaps)
     {
         args.Add("-reconnect");
@@ -1267,7 +1250,12 @@ public class DownloadService
         args.Add("-reconnect_delay_max");
         args.Add("5");
 
-        if (extraction.AllowAllHlsExtensions && hlsCaps != null)
+        if (!isMegaPlay)
+        {
+            return;
+        }
+
+        if (hlsCaps != null)
         {
             if (hlsCaps.SupportsAllowedExtensions)
             {
@@ -1288,10 +1276,10 @@ public class DownloadService
             }
         }
 
-        if (process.ExitCode != 0)
-        {
-            throw new InvalidOperationException($"ffmpeg exited with code {process.ExitCode}");
-        }
+        args.Add("-user_agent");
+        args.Add(MegaPlayExtractor.BrowserUserAgent);
+        args.Add("-headers");
+        args.Add($"Referer: {MegaPlayExtractor.RequiredReferer}\r\nOrigin: {MegaPlayExtractor.RequiredOrigin}\r\n");
     }
 
     /// <summary>
