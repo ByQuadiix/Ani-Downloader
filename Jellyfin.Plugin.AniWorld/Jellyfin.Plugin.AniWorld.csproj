@@ -6,10 +6,10 @@
     <Nullable>enable</Nullable>
     <GenerateDocumentationFile>true</GenerateDocumentationFile>
     <RootNamespace>Jellyfin.Plugin.AniWorld</RootNamespace>
-    <AssemblyVersion>3.0.0.2</AssemblyVersion>
-    <FileVersion>3.0.0.2</FileVersion>
-    <Version>3.0.0.2</Version>
-    <InformationalVersion>3.0.0.2</InformationalVersion>
+    <AssemblyVersion>3.0.0.3</AssemblyVersion>
+    <FileVersion>3.0.0.3</FileVersion>
+    <Version>3.0.0.3</Version>
+    <InformationalVersion>3.0.0.3</InformationalVersion>
     <Authors>SiroxCW</Authors>
     <Company>SiroxCW</Company>
     <Product>AniWorld Downloader</Product>

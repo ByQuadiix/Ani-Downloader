@@ -46,6 +46,10 @@ public class DownloadService
     private readonly Channel<DownloadTask> _priorityQueue = Channel.CreateUnbounded<DownloadTask>(
         new UnboundedChannelOptions { SingleReader = false });
     private readonly CaptchaGateTracker _captchaGates = new();
+    private readonly CaptchaGateTracker _rateLimitGates = new(
+        recheckInterval: TimeSpan.FromMinutes(5),
+        pollInterval: TimeSpan.FromSeconds(15),
+        maxWait: TimeSpan.FromMinutes(60));
     private readonly object _queueLock = new();
     private readonly object _ffmpegCapsLock = new();
     private string? _cachedFfmpegPath;
@@ -460,6 +464,7 @@ public class DownloadService
     private async Task<bool> TryDownloadWithRetriesAsync(DownloadTask task, CancellationToken token)
     {
         var maxRetries = task.MaxRetries;
+        var skipRetryDelay = false;
 
         for (int attempt = 0; attempt <= maxRetries; attempt++)
         {
@@ -471,7 +476,7 @@ public class DownloadService
                 return true;
             }
 
-            if (attempt > 0)
+            if (attempt > 0 && !skipRetryDelay)
             {
                 task.RetryCount = attempt;
                 var delayMs = BaseRetryDelayMs * (int)Math.Pow(2, attempt - 1);
@@ -496,6 +501,8 @@ public class DownloadService
                 task.Error = null;
                 task.Progress = 0;
             }
+
+            skipRetryDelay = false;
 
             try
             {
@@ -552,9 +559,26 @@ public class DownloadService
                     task.EpisodeUrl, task.Provider, ex.Message);
                 return false;
             }
+            catch (RateLimitException ex)
+            {
+                // CDN returned HTTP 429 (either immediately or mid-stream). Delete any partial
+                // file and pause on the shared gate instead of burning the fast retry attempts.
+                CleanupPartialFile(task.OutputPath, task.Source, task.Language, task.EpisodeUrl);
+                _rateLimitGates.Record(task.Provider, ex.Message);
+                _logger.LogWarning(
+                    "{Provider} rate limit hit for {Url}; pausing downloads from it and re-checking every {Minutes} minutes (up to 60 minutes): {Reason}",
+                    task.Provider,
+                    task.EpisodeUrl,
+                    _rateLimitGates.RecheckInterval.TotalMinutes,
+                    ex.Message);
+                skipRetryDelay = true;
+                attempt--;
+                continue;
+            }
             catch (CaptchaGateException ex)
             {
                 // The download already waited for the gate to lift; retrying would only wait again.
+                CleanupPartialFile(task.OutputPath, task.Source, task.Language, task.EpisodeUrl);
                 task.Status = DownloadStatus.Failed;
                 task.Error = ex.Message;
                 _historyService.UpdateDownload(task);
@@ -564,6 +588,7 @@ public class DownloadService
             }
             catch (Exception ex)
             {
+                CleanupPartialFile(task.OutputPath, task.Source, task.Language, task.EpisodeUrl);
                 _logger.LogWarning(ex, "Download attempt {Attempt}/{MaxRetries} failed for {Url} with {Provider}",
                     attempt + 1, maxRetries + 1, task.EpisodeUrl, task.Provider);
                 task.Error = ex.Message;
@@ -592,6 +617,12 @@ public class DownloadService
 
         // 1.-3. Episode page, provider and language, hoster embed URL
         var embedUrl = await ResolveEmbedUrlAsync(task, service, token).ConfigureAwait(false);
+
+        // Wait if this provider's CDN recently returned HTTP 429 before extracting fresh stream URLs
+        if (await _rateLimitGates.WaitAsync(task.Provider, message => ShowRateLimitWait(task, message), token).ConfigureAwait(false))
+        {
+            task.Error = null;
+        }
 
         // 4. Extract direct stream URL
         var extractor = _extractors.FirstOrDefault(e =>
@@ -666,6 +697,11 @@ public class DownloadService
         }
 
         await DownloadWithFfmpegAsync(task, audioUrl, audioLanguage, token).ConfigureAwait(false);
+
+        if (_rateLimitGates.Clear(task.Provider))
+        {
+            _logger.LogInformation("{Provider} rate limit lifted", task.Provider);
+        }
 
         VerifyDownloadedFile(task, token);
 
@@ -795,6 +831,14 @@ public class DownloadService
         task.Status = DownloadStatus.Retrying;
         task.Error = $"{message} Waiting for it to lift "
             + $"(checking every {_captchaGates.RecheckInterval.TotalMinutes:0} minutes)...";
+        _historyService.UpdateDownload(task);
+    }
+
+    private void ShowRateLimitWait(DownloadTask task, string message)
+    {
+        task.Status = DownloadStatus.Retrying;
+        task.Error = $"{message} — waiting up to 60 min "
+            + $"(retrying every {_rateLimitGates.RecheckInterval.TotalMinutes:0} minutes)...";
         _historyService.UpdateDownload(task);
     }
 
@@ -1202,6 +1246,11 @@ public class DownloadService
         var durationPattern = new Regex(@"Duration:\s*(?<dur>\d+:\d+:\d+\.\d+)", RegexOptions.Compiled);
         var sizePattern = new Regex(@"size=\s*(?<size>\d+)kB", RegexOptions.Compiled);
         TimeSpan? totalDuration = null;
+        var lastProgressTime = TimeSpan.Zero;
+        var sawRateLimit = false;
+        var sawSegmentFailure = false;
+        string? firstRateLimitLine = null;
+        string? firstSegmentFailureLine = null;
         var stderrTail = new Queue<string>(15);
 
         var stderrTask = Task.Run(async () =>
@@ -1210,6 +1259,22 @@ public class DownloadService
             {
                 var line = await process.StandardError.ReadLineAsync(cancellationToken).ConfigureAwait(false);
                 if (line == null) continue;
+
+                if (!sawRateLimit &&
+                    (line.Contains("HTTP error 429", StringComparison.OrdinalIgnoreCase) ||
+                     line.Contains("429 Too Many Requests", StringComparison.OrdinalIgnoreCase)))
+                {
+                    sawRateLimit = true;
+                    firstRateLimitLine = line.Trim();
+                }
+
+                if (!sawSegmentFailure &&
+                    (line.Contains("failed too many times, skipping", StringComparison.OrdinalIgnoreCase) ||
+                     line.Contains("Failed to open segment", StringComparison.OrdinalIgnoreCase)))
+                {
+                    sawSegmentFailure = true;
+                    firstSegmentFailureLine = line.Trim();
+                }
 
                 if (stderrTail.Count >= 15)
                 {
@@ -1230,6 +1295,11 @@ public class DownloadService
                 var timeMatch = progressPattern.Match(line);
                 if (timeMatch.Success && TimeSpan.TryParse(timeMatch.Groups["time"].Value, out var currentTime))
                 {
+                    if (currentTime > lastProgressTime)
+                    {
+                        lastProgressTime = currentTime;
+                    }
+
                     if (totalDuration.HasValue && totalDuration.Value.TotalSeconds > 0)
                     {
                         task.Progress = Math.Min(99, (int)(currentTime.TotalSeconds / totalDuration.Value.TotalSeconds * 100));
@@ -1259,16 +1329,69 @@ public class DownloadService
             throw;
         }
 
-        if (process.ExitCode != 0)
+        ValidateFfmpegOutcome(
+            process.ExitCode,
+            totalDuration,
+            lastProgressTime,
+            sawRateLimit,
+            firstRateLimitLine,
+            sawSegmentFailure,
+            firstSegmentFailureLine,
+            task.Provider,
+            stderrTail,
+            _logger);
+    }
+
+    internal static void ValidateFfmpegOutcome(
+        int exitCode,
+        TimeSpan? totalDuration,
+        TimeSpan lastProgressTime,
+        bool sawRateLimit,
+        string? firstRateLimitLine,
+        bool sawSegmentFailure,
+        string? firstSegmentFailureLine,
+        string provider,
+        IEnumerable<string> stderrTail,
+        ILogger? logger = null)
+    {
+        var isTruncatedByDuration = totalDuration.HasValue
+            && totalDuration.Value.TotalSeconds >= 120
+            && lastProgressTime > TimeSpan.Zero
+            && lastProgressTime.TotalSeconds < totalDuration.Value.TotalSeconds * 0.90
+            && (totalDuration.Value - lastProgressTime) > TimeSpan.FromSeconds(30);
+
+        var lostTrailingSegments = totalDuration.HasValue
+            && sawSegmentFailure
+            && lastProgressTime > TimeSpan.Zero
+            && (totalDuration.Value - lastProgressTime) > TimeSpan.FromSeconds(15);
+
+        var isIncomplete = exitCode != 0 || isTruncatedByDuration || lostTrailingSegments;
+
+        if (sawRateLimit && (isIncomplete || sawSegmentFailure))
+        {
+            var reason = firstRateLimitLine ?? "HTTP error 429 Too Many Requests";
+            logger?.LogWarning("ffmpeg hit rate limit ({Provider}): {Reason}", provider, reason);
+            throw new RateLimitException($"HTTP 429 rate limit ({provider}): {reason}");
+        }
+
+        if (exitCode != 0)
         {
             var tailText = string.Join(" | ", stderrTail.Where(l => !string.IsNullOrWhiteSpace(l)).TakeLast(5));
             if (!string.IsNullOrEmpty(tailText))
             {
-                _logger.LogWarning("ffmpeg exited with code {Code}. Tail output: {Output}", process.ExitCode, tailText);
-                throw new InvalidOperationException($"ffmpeg exited with code {process.ExitCode}: {tailText}");
+                logger?.LogWarning("ffmpeg exited with code {Code}. Tail output: {Output}", exitCode, tailText);
+                throw new InvalidOperationException($"ffmpeg exited with code {exitCode}: {tailText}");
             }
 
-            throw new InvalidOperationException($"ffmpeg exited with code {process.ExitCode}");
+            throw new InvalidOperationException($"ffmpeg exited with code {exitCode}");
+        }
+
+        if (isTruncatedByDuration || lostTrailingSegments)
+        {
+            var detail = firstSegmentFailureLine != null ? $" ({firstSegmentFailureLine})" : string.Empty;
+            var msg = $"Downloaded video is incomplete ({lastProgressTime:hh\\:mm\\:ss} of {totalDuration!.Value:hh\\:mm\\:ss}){detail}";
+            logger?.LogWarning("Detected truncated download for {Provider}: {Message}", provider, msg);
+            throw new InvalidOperationException(msg);
         }
     }
 
@@ -1564,6 +1687,14 @@ public enum DownloadStatus
 internal sealed class ProviderUnavailableException : InvalidOperationException
 {
     public ProviderUnavailableException(string message)
+        : base(message)
+    {
+    }
+}
+
+internal sealed class RateLimitException : InvalidOperationException
+{
+    public RateLimitException(string message)
         : base(message)
     {
     }

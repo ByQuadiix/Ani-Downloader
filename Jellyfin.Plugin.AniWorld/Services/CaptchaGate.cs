@@ -71,6 +71,13 @@ public class CaptchaGateTracker
         while (_gates.TryGetValue(site, out var gate))
         {
             var now = DateTime.UtcNow;
+            if (now - gate.FirstSeenUtc >= _maxWait)
+            {
+                throw new CaptchaGateException(
+                    $"{gate.Message} It has not lifted for {_maxWait.TotalMinutes:0} minutes; "
+                    + "route the plugin through a proxy (Proxy Server setting).");
+            }
+
             if (gate.RecheckAtUtc <= now)
             {
                 // Due for a re-check: one caller makes it, the others keep waiting for its result.
@@ -80,13 +87,6 @@ public class CaptchaGateTracker
                 }
 
                 continue;
-            }
-
-            if (now - gate.FirstSeenUtc >= _maxWait)
-            {
-                throw new CaptchaGateException(
-                    $"{gate.Message} It has not lifted for {_maxWait.TotalMinutes:0} minutes; "
-                    + "route the plugin through a proxy (Proxy Server setting).");
             }
 
             if (!waited)
