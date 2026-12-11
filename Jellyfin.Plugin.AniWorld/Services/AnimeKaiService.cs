@@ -67,7 +67,7 @@ public class AnimeKaiService : StreamingSiteService
         RegexOptions.Singleline | RegexOptions.IgnoreCase | RegexOptions.Compiled);
 
     private static readonly Regex LangGroupPattern = new(
-        @"<div\s+class=""server-items\s+lang-group""[^>]*\bdata-id=""(?<lang>sub|dub)""[^>]*>(?<inner>.*?)</div>",
+        @"<div\s+class=""server-items\s+lang-group""[^>]*\bdata-id=""(?<lang>sub|h-sub|dub)""[^>]*>(?<inner>.*?)</div>",
         RegexOptions.Singleline | RegexOptions.IgnoreCase | RegexOptions.Compiled);
 
     private static readonly Regex ServerUrlPattern = new(
@@ -273,7 +273,11 @@ public class AnimeKaiService : StreamingSiteService
 
         var providersByLanguage = new Dictionary<string, Dictionary<string, string>>();
 
-        foreach (Match group in LangGroupPattern.Matches(html))
+        // Process "sub" and "dub" before "h-sub" so softsub wins over hardsub under key "2"
+        var orderedGroups = LangGroupPattern.Matches(html)
+            .OrderBy(m => string.Equals(m.Groups["lang"].Value, "h-sub", StringComparison.OrdinalIgnoreCase) ? 1 : 0);
+
+        foreach (Match group in orderedGroups)
         {
             var langAttr = group.Groups["lang"].Value.ToLowerInvariant();
             var langKey = langAttr == "dub" ? "1" : "2";

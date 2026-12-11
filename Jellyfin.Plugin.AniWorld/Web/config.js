@@ -111,7 +111,7 @@ export default function (view, params) {
             // AnimeKai
             var animeKai = config.AnimeKaiConfig || {};
             var animeKaiFallback = animeKai.DownloadPath || '';
-            view.querySelector('#chkAnimeKaiEnabled').checked = animeKai.Enabled === true;
+            view.querySelector('#chkAnimeKaiEnabled').checked = animeKai.Enabled !== false;
             view.querySelector('#txtAnimeKaiPath2').value = animeKai.DownloadPath2 || animeKaiFallback;
             view.querySelector('#txtAnimeKaiPath1').value = animeKai.DownloadPath1 || '';
             view.querySelector('#selAnimeKaiLanguage').value = animeKai.PreferredLanguage || '2';

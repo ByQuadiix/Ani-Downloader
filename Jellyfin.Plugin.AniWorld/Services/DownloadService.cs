@@ -534,6 +534,16 @@ public class DownloadService
 
                 continue;
             }
+            catch (ProviderUnavailableException ex)
+            {
+                // Requested language/provider is not listed on the episode page; retrying won't create it.
+                task.Status = DownloadStatus.Failed;
+                task.Error = ex.Message;
+                _historyService.UpdateDownload(task);
+                _logger.LogWarning("Download of {Url} with {Provider} stopped: {Reason}",
+                    task.EpisodeUrl, task.Provider, ex.Message);
+                return false;
+            }
             catch (CaptchaGateException ex)
             {
                 // The download already waited for the gate to lift; retrying would only wait again.
@@ -688,7 +698,7 @@ public class DownloadService
                 var fallbackResult = TryFindFallbackProvider(details, task.Language, task.Provider, task.FailedProviders);
                 if (fallbackResult == null)
                 {
-                    throw new InvalidOperationException(
+                    throw new ProviderUnavailableException(
                         $"Provider {task.Provider} not available for language key {task.Language}, and no fallback found");
                 }
 
@@ -1522,4 +1532,12 @@ public enum DownloadStatus
 
     /// <summary>Waiting to retry after failure.</summary>
     Retrying,
+}
+
+internal sealed class ProviderUnavailableException : InvalidOperationException
+{
+    public ProviderUnavailableException(string message)
+        : base(message)
+    {
+    }
 }

@@ -213,7 +213,12 @@ public class PluginConfiguration : BasePluginConfiguration
     public string GetPreferredLanguage(string source)
     {
         var siteConfig = GetSiteConfig(source);
-        return !string.IsNullOrEmpty(siteConfig.PreferredLanguage) ? siteConfig.PreferredLanguage : PreferredLanguage;
+        if (!string.IsNullOrEmpty(siteConfig.PreferredLanguage))
+        {
+            return siteConfig.PreferredLanguage;
+        }
+
+        return string.Equals(source, "animekai", StringComparison.OrdinalIgnoreCase) ? "2" : PreferredLanguage;
     }
 
     /// <summary>
@@ -231,7 +236,19 @@ public class PluginConfiguration : BasePluginConfiguration
     public string GetFallbackProvider(string source)
     {
         var siteConfig = GetSiteConfig(source);
-        return !string.IsNullOrEmpty(siteConfig.FallbackProvider) ? siteConfig.FallbackProvider : FallbackProvider;
+        if (!string.IsNullOrEmpty(siteConfig.FallbackProvider))
+        {
+            return siteConfig.FallbackProvider;
+        }
+
+        // Non-AniWorld sources with dedicated hosters shouldn't inherit AniWorld's legacy FallbackProvider (e.g. VOE).
+        if (string.Equals(source, "animekai", StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(source, "moflix", StringComparison.OrdinalIgnoreCase))
+        {
+            return string.Empty;
+        }
+
+        return FallbackProvider;
     }
 
     /// <summary>
