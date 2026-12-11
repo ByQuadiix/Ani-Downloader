@@ -46,8 +46,16 @@ public class DownloadService
         new UnboundedChannelOptions { SingleReader = false });
     private readonly CaptchaGateTracker _captchaGates = new();
     private readonly object _queueLock = new();
+    private readonly object _ffmpegCapsLock = new();
+    private string? _cachedFfmpegPath;
+    private FfmpegHlsCapabilities? _cachedFfmpegHlsCaps;
     private long _sequenceCounter;
     private long _prioritySequenceCounter = long.MinValue;
+
+    private sealed record FfmpegHlsCapabilities(
+        bool SupportsAllowedExtensions,
+        bool SupportsAllowedSegmentExtensions,
+        bool SupportsExtensionPicky);
 
     /// <summary>
     /// Initializes a new instance of the <see cref="DownloadService"/> class.
@@ -393,10 +401,13 @@ public class DownloadService
         var token = task.CancellationSource.Token;
 
         var originalProvider = task.Provider;
+        task.FailedProviders.Clear();
 
         // Try primary provider first, then fallback if configured
         if (!await TryDownloadWithRetriesAsync(task, token).ConfigureAwait(false))
         {
+            task.FailedProviders.Add(task.Provider);
+
             var config = Plugin.Instance?.Configuration;
             var fallbackProvider = config?.GetFallbackProvider(task.Source) ?? string.Empty;
 
@@ -663,7 +674,7 @@ public class DownloadService
             if (!details.ProvidersByLanguage.TryGetValue(task.Language, out var providers) ||
                 !providers.TryGetValue(task.Provider, out var redirectUrl))
             {
-                var fallbackResult = TryFindFallbackProvider(details, task.Language, task.Provider);
+                var fallbackResult = TryFindFallbackProvider(details, task.Language, task.Provider, task.FailedProviders);
                 if (fallbackResult == null)
                 {
                     throw new InvalidOperationException(
@@ -782,7 +793,8 @@ public class DownloadService
     private (string provider, string url, string language)? TryFindFallbackProvider(
         EpisodeDetails details,
         string language,
-        string excludeProvider)
+        string excludeProvider,
+        IReadOnlySet<string>? failedProviders = null)
     {
         // Helper: try find provider inside a single language block
         (string provider, string url, string language)? FindInLanguage(string lang)
@@ -795,9 +807,13 @@ public class DownloadService
             var providerPriority = new[] { "VOE", "Filemoon", "Vidmoly", "Vidoza" };
             var extractorNames = _extractors.Select(e => e.ProviderName).ToHashSet(StringComparer.OrdinalIgnoreCase);
 
+            bool IsExcluded(string name) =>
+                name.Equals(excludeProvider, StringComparison.OrdinalIgnoreCase) ||
+                (failedProviders != null && failedProviders.Contains(name));
+
             foreach (var prov in providerPriority)
             {
-                if (prov.Equals(excludeProvider, StringComparison.OrdinalIgnoreCase))
+                if (IsExcluded(prov))
                 {
                     continue;
                 }
@@ -811,7 +827,7 @@ public class DownloadService
 
             foreach (var (name, url) in providers)
             {
-                if (!name.Equals(excludeProvider, StringComparison.OrdinalIgnoreCase) &&
+                if (!IsExcluded(name) &&
                     extractorNames.Contains(name))
                 {
                     return (name, url, lang);
@@ -1075,12 +1091,44 @@ public class DownloadService
         // This prevents argument injection via crafted stream URLs or file paths.
         var startInfo = new ProcessStartInfo
         {
-            FileName = ffmpegPath,
-            RedirectStandardOutput = true,
-            RedirectStandardError = true,
-            UseShellExecute = false,
-            CreateNoWindow = true,
-        };
+            tempSubtitlePath = await TryDownloadSubtitleAsync(extraction, cancellationToken).ConfigureAwait(false);
+        }
+
+        try
+        {
+            // Use ProcessStartInfo.ArgumentList for safe argument passing (no shell quoting issues).
+            // This prevents argument injection via crafted stream URLs or file paths.
+            var startInfo = new ProcessStartInfo
+            {
+                FileName = ffmpegPath,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+                UseShellExecute = false,
+                CreateNoWindow = true,
+            };
+
+            var hlsCaps = extraction.AllowAllHlsExtensions
+                ? GetFfmpegHlsCapabilities(ffmpegPath)
+                : null;
+
+            AddHttpInputOptions(startInfo.ArgumentList, extraction, hlsCaps);
+            startInfo.ArgumentList.Add("-i");
+            startInfo.ArgumentList.Add(extraction.StreamUrl);
+
+            var hasSeparateAudio = !string.IsNullOrEmpty(extraction.AudioUrl);
+            if (hasSeparateAudio)
+            {
+                AddHttpInputOptions(startInfo.ArgumentList, extraction, hlsCaps);
+                startInfo.ArgumentList.Add("-i");
+                startInfo.ArgumentList.Add(extraction.AudioUrl!);
+            }
+
+            var hasSubtitle = !string.IsNullOrEmpty(tempSubtitlePath);
+            if (hasSubtitle)
+            {
+                startInfo.ArgumentList.Add("-i");
+                startInfo.ArgumentList.Add(tempSubtitlePath!);
+            }
 
         startInfo.ArgumentList.Add("-reconnect");
         startInfo.ArgumentList.Add("1");
@@ -1130,10 +1178,42 @@ public class DownloadService
                 var line = await process.StandardError.ReadLineAsync(cancellationToken).ConfigureAwait(false);
                 if (line == null) continue;
 
-                if (totalDuration == null)
+            _logger.LogDebug("Running ffmpeg for: {Url} -> {Path}", extraction.StreamUrl, task.OutputPath);
+
+            using var process = new Process { StartInfo = startInfo };
+            process.Start();
+
+            var progressPattern = new Regex(@"time=(?<time>\d+:\d+:\d+\.\d+)", RegexOptions.Compiled);
+            var durationPattern = new Regex(@"Duration:\s*(?<dur>\d+:\d+:\d+\.\d+)", RegexOptions.Compiled);
+            var sizePattern = new Regex(@"size=\s*(?<size>\d+)kB", RegexOptions.Compiled);
+            TimeSpan? totalDuration = null;
+            var stderrTail = new Queue<string>(15);
+
+            var stderrTask = Task.Run(async () =>
+            {
+                while (!process.StandardError.EndOfStream)
                 {
-                    var durMatch = durationPattern.Match(line);
-                    if (durMatch.Success && TimeSpan.TryParse(durMatch.Groups["dur"].Value, out var dur))
+                    var line = await process.StandardError.ReadLineAsync(cancellationToken).ConfigureAwait(false);
+                    if (line == null) continue;
+
+                    if (stderrTail.Count >= 15)
+                    {
+                        stderrTail.Dequeue();
+                    }
+
+                    stderrTail.Enqueue(line);
+
+                    if (totalDuration == null)
+                    {
+                        var durMatch = durationPattern.Match(line);
+                        if (durMatch.Success && TimeSpan.TryParse(durMatch.Groups["dur"].Value, out var dur))
+                        {
+                            totalDuration = dur;
+                        }
+                    }
+
+                    var timeMatch = progressPattern.Match(line);
+                    if (timeMatch.Success && TimeSpan.TryParse(timeMatch.Groups["time"].Value, out var currentTime))
                     {
                         totalDuration = dur;
                     }
@@ -1156,10 +1236,17 @@ public class DownloadService
             }
         }, cancellationToken);
 
-        try
-        {
-            await process.WaitForExitAsync(cancellationToken).ConfigureAwait(false);
-            await stderrTask.ConfigureAwait(false);
+            if (process.ExitCode != 0)
+            {
+                var tailText = string.Join(" | ", stderrTail.Where(l => !string.IsNullOrWhiteSpace(l)).TakeLast(5));
+                if (!string.IsNullOrEmpty(tailText))
+                {
+                    _logger.LogWarning("ffmpeg exited with code {Code}. Tail output: {Output}", process.ExitCode, tailText);
+                    throw new InvalidOperationException($"ffmpeg exited with code {process.ExitCode}: {tailText}");
+                }
+
+                throw new InvalidOperationException($"ffmpeg exited with code {process.ExitCode}");
+            }
         }
         catch (OperationCanceledException)
         {
@@ -1168,7 +1255,37 @@ public class DownloadService
                 process.Kill(entireProcessTree: true);
             }
 
-            throw;
+    private static void AddHttpInputOptions(
+        IList<string> args,
+        StreamExtractionResult extraction,
+        FfmpegHlsCapabilities? hlsCaps)
+    {
+        args.Add("-reconnect");
+        args.Add("1");
+        args.Add("-reconnect_streamed");
+        args.Add("1");
+        args.Add("-reconnect_delay_max");
+        args.Add("5");
+
+        if (extraction.AllowAllHlsExtensions && hlsCaps != null)
+        {
+            if (hlsCaps.SupportsAllowedExtensions)
+            {
+                args.Add("-allowed_extensions");
+                args.Add("ALL");
+            }
+
+            if (hlsCaps.SupportsAllowedSegmentExtensions)
+            {
+                args.Add("-allowed_segment_extensions");
+                args.Add("ALL");
+            }
+
+            if (hlsCaps.SupportsExtensionPicky)
+            {
+                args.Add("-extension_picky");
+                args.Add("0");
+            }
         }
 
         if (process.ExitCode != 0)
@@ -1234,6 +1351,63 @@ public class DownloadService
             {
                 _logger.LogDebug(ex, "Failed to download sidecar subtitle ({Label}) from {Url}", track.Label, track.Url);
             }
+        }
+    }
+
+    private FfmpegHlsCapabilities GetFfmpegHlsCapabilities(string ffmpegPath)
+    {
+        lock (_ffmpegCapsLock)
+        {
+            if (_cachedFfmpegHlsCaps != null &&
+                string.Equals(_cachedFfmpegPath, ffmpegPath, StringComparison.Ordinal))
+            {
+                return _cachedFfmpegHlsCaps;
+            }
+
+            var caps = new FfmpegHlsCapabilities(
+                SupportsAllowedExtensions: true,
+                SupportsAllowedSegmentExtensions: false,
+                SupportsExtensionPicky: false);
+
+            try
+            {
+                var startInfo = new ProcessStartInfo
+                {
+                    FileName = ffmpegPath,
+                    RedirectStandardOutput = true,
+                    RedirectStandardError = true,
+                    UseShellExecute = false,
+                    CreateNoWindow = true,
+                };
+                startInfo.ArgumentList.Add("-hide_banner");
+                startInfo.ArgumentList.Add("-h");
+                startInfo.ArgumentList.Add("demuxer=hls");
+
+                using var proc = new Process { StartInfo = startInfo };
+                proc.Start();
+                var errTask = proc.StandardError.ReadToEndAsync();
+                var output = proc.StandardOutput.ReadToEnd();
+                proc.WaitForExit(5000);
+                var err = errTask.Wait(1000) ? errTask.Result : string.Empty;
+                var combined = output + "\n" + err;
+
+                caps = new FfmpegHlsCapabilities(
+                    SupportsAllowedExtensions: combined.Contains("-allowed_extensions", StringComparison.Ordinal),
+                    SupportsAllowedSegmentExtensions: combined.Contains("-allowed_segment_extensions", StringComparison.Ordinal),
+                    SupportsExtensionPicky: combined.Contains("-extension_picky", StringComparison.Ordinal));
+
+                _logger.LogDebug(
+                    "Detected ffmpeg HLS capabilities: allowed_extensions={Ext}, allowed_segment_extensions={SegExt}, extension_picky={Picky}",
+                    caps.SupportsAllowedExtensions, caps.SupportsAllowedSegmentExtensions, caps.SupportsExtensionPicky);
+            }
+            catch (Exception ex)
+            {
+                _logger.LogDebug(ex, "Failed to probe ffmpeg HLS capabilities; defaulting to -allowed_extensions only");
+            }
+
+            _cachedFfmpegPath = ffmpegPath;
+            _cachedFfmpegHlsCaps = caps;
+            return caps;
         }
     }
 
@@ -1326,6 +1500,10 @@ public class DownloadTask
     /// <summary>Gets the hoster embed URLs resolved for this task, keyed by language and provider.</summary>
     [JsonIgnore]
     public Dictionary<string, string> ResolvedEmbedUrls { get; } = new();
+
+    /// <summary>Gets the providers that already failed all retries for this task.</summary>
+    [JsonIgnore]
+    public HashSet<string> FailedProviders { get; } = new(StringComparer.OrdinalIgnoreCase);
 }
 
 /// <summary>
