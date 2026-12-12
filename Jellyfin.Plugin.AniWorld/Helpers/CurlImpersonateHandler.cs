@@ -39,6 +39,8 @@ public sealed class CurlImpersonateHandler : HttpMessageHandler
     private const int CURLOPT_URL = 10002;
     private const int CURLOPT_PROXY = 10004;
     private const int CURLOPT_NOPROGRESS = 43;
+    private const int CURLOPT_FOLLOWLOCATION = 52;
+    private const int CURLOPT_MAXREDIRS = 68;
     private const int CURLOPT_SSL_VERIFYPEER = 64;
     private const int CURLOPT_SSL_VERIFYHOST = 81;
     private const int CURLOPT_POSTFIELDS = 10015;
@@ -105,6 +107,7 @@ public sealed class CurlImpersonateHandler : HttpMessageHandler
     private readonly string _proxyUrl;
     private readonly int _timeoutMs;
     private readonly bool _useCookies;
+    private readonly bool _followRedirects;
     private readonly WriteCb _writeDelegate = WriteCallback;
     private readonly HeaderCb _headerDelegate = HeaderCallback;
 
@@ -121,7 +124,7 @@ public sealed class CurlImpersonateHandler : HttpMessageHandler
         public byte[] CopyBuf { get; } = new byte[8192];
     }
 
-    private CurlImpersonateHandler(string libraryPath, string? proxyUrl, int timeoutMs, bool useCookies)
+    private CurlImpersonateHandler(string libraryPath, string? proxyUrl, int timeoutMs, bool useCookies, bool followRedirects)
     {
         lock (InitLock)
         {
@@ -154,6 +157,7 @@ public sealed class CurlImpersonateHandler : HttpMessageHandler
         _proxyUrl = proxyUrl ?? string.Empty;
         _timeoutMs = timeoutMs;
         _useCookies = useCookies;
+        _followRedirects = followRedirects;
     }
 
     /// <summary>
@@ -162,9 +166,14 @@ public sealed class CurlImpersonateHandler : HttpMessageHandler
     /// <param name="proxyUrl">Optional proxy to route through.</param>
     /// <param name="logger">Optional logger for diagnostics.</param>
     /// <param name="useCookies">Whether to persist and send Set-Cookie values across requests.</param>
+    /// <param name="followRedirects">Whether to follow HTTP 3xx redirects.</param>
     /// <returns>A handler, or <c>null</c> if the platform is unsupported or the
     /// native library is missing or fails to load (caller should fall back).</returns>
-    public static CurlImpersonateHandler? TryCreate(string? proxyUrl, ILogger? logger = null, bool useCookies = true)
+    public static CurlImpersonateHandler? TryCreate(
+        string? proxyUrl,
+        ILogger? logger = null,
+        bool useCookies = true,
+        bool followRedirects = false)
     {
         if (!IsSupportedPlatform())
         {
@@ -180,7 +189,12 @@ public sealed class CurlImpersonateHandler : HttpMessageHandler
 
         try
         {
-            var handler = new CurlImpersonateHandler(libraryPath, proxyUrl, timeoutMs: 45_000, useCookies: useCookies);
+            var handler = new CurlImpersonateHandler(
+                libraryPath,
+                proxyUrl,
+                timeoutMs: 45_000,
+                useCookies: useCookies,
+                followRedirects: followRedirects);
             logger?.LogInformation("Using curl-impersonate ({Profile}) via {Lib} for browser-fingerprinted sites", TargetProfile, libraryPath);
             return handler;
         }
@@ -269,6 +283,11 @@ public sealed class CurlImpersonateHandler : HttpMessageHandler
             Check(curl_easy_setopt_str(curl, CURLOPT_URL, urlStr), "setopt URL");
             Check(curl_easy_setopt_long(curl, CURLOPT_TIMEOUT_MS, _timeoutMs), "setopt TIMEOUT");
             Check(curl_easy_setopt_long(curl, CURLOPT_NOPROGRESS, 1), "setopt NOPROGRESS");
+            Check(curl_easy_setopt_long(curl, CURLOPT_FOLLOWLOCATION, _followRedirects ? 1L : 0L), "setopt FOLLOWLOCATION");
+            if (_followRedirects)
+            {
+                Check(curl_easy_setopt_long(curl, CURLOPT_MAXREDIRS, 10), "setopt MAXREDIRS");
+            }
             Check(curl_easy_setopt_long(curl, CURLOPT_SSL_VERIFYPEER, 1), "setopt SSL_VERIFYPEER");
             Check(curl_easy_setopt_long(curl, CURLOPT_SSL_VERIFYHOST, 2), "setopt SSL_VERIFYHOST");
             Check(curl_easy_setopt_str(curl, CURLOPT_ACCEPT_ENCODING, "gzip, deflate, br"), "setopt ACCEPT_ENCODING");

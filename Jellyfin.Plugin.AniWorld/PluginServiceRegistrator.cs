@@ -57,10 +57,12 @@ public class PluginServiceRegistrator : IPluginServiceRegistrator
         // back to the regular handler like the other providers.
         serviceCollection.AddHttpClient("Moflix", c => c.Timeout = TimeSpan.FromSeconds(HttpClientTimeoutSeconds))
             .ConfigurePrimaryHttpMessageHandler(services => ConfigureBrowserHandler(services));
+        // AnimeKai's series pages (/watch/{slug}) 302-redirect to /watch/{slug}/ep-1 and do not
+        // require TLS impersonation, so keep the standard redirect-following handler.
         serviceCollection.AddHttpClient("AnimeKai", c => c.Timeout = TimeSpan.FromSeconds(HttpClientTimeoutSeconds))
-            .ConfigurePrimaryHttpMessageHandler(services => ConfigureBrowserHandler(services));
+            .ConfigurePrimaryHttpMessageHandler(ConfigureHandler);
         serviceCollection.AddHttpClient("NineAnime", c => c.Timeout = TimeSpan.FromSeconds(HttpClientTimeoutSeconds))
-            .ConfigurePrimaryHttpMessageHandler(services => ConfigureBrowserHandler(services));
+            .ConfigurePrimaryHttpMessageHandler(services => ConfigureBrowserHandler(services, followRedirects: true));
         serviceCollection.AddSingleton<AniWorldService>();
         serviceCollection.AddSingleton<StoService>();
         serviceCollection.AddSingleton<FilmoService>();
@@ -83,11 +85,14 @@ public class PluginServiceRegistrator : IPluginServiceRegistrator
         serviceCollection.AddSingleton<IStreamExtractor, NineAnimeZExtractor>();
     }
 
-    private static HttpMessageHandler ConfigureBrowserHandler(IServiceProvider services, bool useCookies = true)
+    private static HttpMessageHandler ConfigureBrowserHandler(
+        IServiceProvider services,
+        bool useCookies = true,
+        bool followRedirects = false)
     {
         var proxyUrl = Plugin.Instance?.Configuration?.ProxyUrl;
         var logger = services.GetService<ILogger<CurlImpersonateHandler>>();
-        var impersonate = CurlImpersonateHandler.TryCreate(proxyUrl, logger, useCookies);
+        var impersonate = CurlImpersonateHandler.TryCreate(proxyUrl, logger, useCookies, followRedirects);
         if (impersonate != null)
         {
             return impersonate;
