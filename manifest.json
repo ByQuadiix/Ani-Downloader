@@ -8,6 +8,14 @@
     "category": "General",
     "versions": [
       {
+        "version": "3.0.0.5",
+        "changelog": "v3.0.0.5\n- Fix: Restore redirect-following HTTP handler for AnimeKai so /watch/{slug} -> /ep-1 redirects do not trigger HTTP 500 on Linux\n- Fix: Add followRedirects support to CurlImpersonateHandler (enabled for 9anime, disabled for CoverImages)",
+        "targetAbi": "10.11.0.0",
+        "sourceUrl": "https://github.com/ByQuadiix/Ani-Downloader/releases/download/v3.0.0.5/jellyfin-aniworld-downloader-v3.0.0.5.zip",
+        "checksum": "3ac064e699d009edb43638027bb720ee",
+        "timestamp": "2026-12-12T23:00:32Z"
+      },
+      {
         "version": "3.0.0.4",
         "changelog": "v3.0.0.4\n- Fix: Clear expired rate-limit/captcha gates so queued episodes and manual Retry start a fresh 60-minute window\n- Fix: Skip already-failed fallback providers after 60-minute cooldown exhaustion\n- Fix: Show filename instead of 'Unknown' in Downloads and History when a site provides no per-episode title",
         "targetAbi": "10.11.0.0",
