@@ -996,10 +996,11 @@ export default function (view, params) {
                 var isActive = ['Queued', 'Resolving', 'Extracting', 'Downloading', 'Retrying'].indexOf(dl.Status) !== -1;
                 var fileName = dl.OutputPath ? dl.OutputPath.split('/').pop().split('\\').pop() : dl.Id;
                 var dlSource = dl.Source || 'aniworld';
+                var dlTitle = (dl.EpisodeTitle && dl.EpisodeTitle !== 'Unknown') ? dl.EpisodeTitle : fileName;
 
                 html += '<div class="aw-dl-item">';
                 html += '<div class="aw-dl-info">';
-                html += '<strong><img class="aw-source-logo" src="' + siteLogoUrl(dlSource) + '" onerror="this.style.display=\'none\'" style="height:1em"> ' + esc(dl.EpisodeTitle || fileName) + '</strong>';
+                html += '<strong><img class="aw-source-logo" src="' + siteLogoUrl(dlSource) + '" onerror="this.style.display=\'none\'" style="height:1em"> ' + esc(dlTitle) + '</strong>';
                 var langNames = getLangNames(dlSource);
                 var langLabel = langNames[dl.Language] || dl.Language || '';
                 var metaParts = [esc(dl.Provider)];
@@ -1191,7 +1192,7 @@ export default function (view, params) {
 
             records.forEach(function (rec) {
                 var statusCls = 'aw-status-' + rec.Status.toLowerCase();
-                var title = rec.EpisodeTitle || '';
+                var title = (rec.EpisodeTitle && rec.EpisodeTitle !== 'Unknown') ? rec.EpisodeTitle : '';
                 var seLabel = 'S' + String(rec.Season).padStart(2, '0') + 'E' + String(rec.Episode).padStart(2, '0');
                 var recSource = rec.Source || 'aniworld';
                 var langNames = getLangNames(recSource);
