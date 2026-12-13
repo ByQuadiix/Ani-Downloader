@@ -28,6 +28,8 @@ public class DownloadService
 {
     private const int DefaultMaxRetries = 3;
     private const int BaseRetryDelayMs = 3000;
+    private const int MegaPlaySegmentDelayMs = 220;
+    private const int MegaPlaySegmentMaxRetries = 3;
 
     private readonly AniWorldService _aniWorldService;
     private readonly StoService _stoService;
@@ -52,6 +54,8 @@ public class DownloadService
         maxWait: TimeSpan.FromMinutes(60));
     private readonly object _queueLock = new();
     private readonly object _ffmpegCapsLock = new();
+    private readonly SemaphoreSlim _megaPlayPacingLock = new(1, 1);
+    private long _nextMegaPlayRequestTicks;
     private string? _cachedFfmpegPath;
     private FfmpegHlsCapabilities? _cachedFfmpegHlsCaps;
     private long _sequenceCounter;
@@ -1190,161 +1194,189 @@ public class DownloadService
         var isMegaPlay = string.Equals(task.Provider, "MegaPlay", StringComparison.OrdinalIgnoreCase);
         var isNineAnimeZ = string.Equals(task.Provider, "NineAnimeZ", StringComparison.OrdinalIgnoreCase);
         var hlsCaps = isMegaPlay ? GetFfmpegHlsCapabilities(ffmpegPath) : null;
-        var httpReferer = isMegaPlay
-            ? MegaPlayExtractor.RequiredReferer
-            : isNineAnimeZ ? NineAnimeZExtractor.RequiredReferer : null;
-        var httpOrigin = isMegaPlay
-            ? MegaPlayExtractor.RequiredOrigin
-            : isNineAnimeZ ? NineAnimeZExtractor.RequiredOrigin : null;
 
-        AddHttpInputOptions(startInfo.ArgumentList, httpReferer, httpOrigin, hlsCaps);
-        startInfo.ArgumentList.Add("-i");
-        startInfo.ArgumentList.Add(task.StreamUrl!);
-
-        var hasSeparateAudio = !string.IsNullOrEmpty(audioUrl);
-        if (hasSeparateAudio)
-        {
-            AddHttpInputOptions(startInfo.ArgumentList, httpReferer, httpOrigin, hlsCaps);
-            startInfo.ArgumentList.Add("-i");
-            startInfo.ArgumentList.Add(audioUrl!);
-            startInfo.ArgumentList.Add("-map");
-            startInfo.ArgumentList.Add("0:v:0");
-            startInfo.ArgumentList.Add("-map");
-            startInfo.ArgumentList.Add("1:a:0");
-            startInfo.ArgumentList.Add("-c:v");
-            startInfo.ArgumentList.Add("copy");
-            startInfo.ArgumentList.Add("-c:a");
-            startInfo.ArgumentList.Add("copy");
-        }
-        else
-        {
-            startInfo.ArgumentList.Add("-c");
-            startInfo.ArgumentList.Add("copy");
-        }
-
-        startInfo.ArgumentList.Add("-bsf:a");
-        startInfo.ArgumentList.Add("aac_adtstoasc");
-
-        if (!string.IsNullOrEmpty(audioLanguage))
-        {
-            startInfo.ArgumentList.Add("-metadata:s:a:0");
-            startInfo.ArgumentList.Add($"language={audioLanguage}");
-        }
-
-        startInfo.ArgumentList.Add("-y");
-        startInfo.ArgumentList.Add(task.OutputPath);
-
-        // Pass proxy to ffmpeg via the http_proxy environment variable
-        var proxyUrl = Plugin.Instance?.Configuration?.ProxyUrl;
-        if (!string.IsNullOrWhiteSpace(proxyUrl))
-        {
-            startInfo.Environment["http_proxy"] = proxyUrl;
-            startInfo.Environment["HTTP_PROXY"] = proxyUrl;
-        }
-
-        _logger.LogDebug("Running ffmpeg for: {Url} -> {Path}", task.StreamUrl, task.OutputPath);
-
-        using var process = new Process { StartInfo = startInfo };
-        process.Start();
-
-        var progressPattern = new Regex(@"time=(?<time>\d+:\d+:\d+\.\d+)", RegexOptions.Compiled);
-        var durationPattern = new Regex(@"Duration:\s*(?<dur>\d+:\d+:\d+\.\d+)", RegexOptions.Compiled);
-        var sizePattern = new Regex(@"size=\s*(?<size>\d+)kB", RegexOptions.Compiled);
-        TimeSpan? totalDuration = null;
-        var lastProgressTime = TimeSpan.Zero;
-        var sawRateLimit = false;
-        var sawSegmentFailure = false;
-        string? firstRateLimitLine = null;
-        string? firstSegmentFailureLine = null;
-        var stderrTail = new Queue<string>(15);
-
-        var stderrTask = Task.Run(async () =>
-        {
-            while (!process.StandardError.EndOfStream)
-            {
-                var line = await process.StandardError.ReadLineAsync(cancellationToken).ConfigureAwait(false);
-                if (line == null) continue;
-
-                if (!sawRateLimit &&
-                    (line.Contains("HTTP error 429", StringComparison.OrdinalIgnoreCase) ||
-                     line.Contains("429 Too Many Requests", StringComparison.OrdinalIgnoreCase)))
-                {
-                    sawRateLimit = true;
-                    firstRateLimitLine = line.Trim();
-                }
-
-                if (!sawSegmentFailure &&
-                    (line.Contains("failed too many times, skipping", StringComparison.OrdinalIgnoreCase) ||
-                     line.Contains("Failed to open segment", StringComparison.OrdinalIgnoreCase)))
-                {
-                    sawSegmentFailure = true;
-                    firstSegmentFailureLine = line.Trim();
-                }
-
-                if (stderrTail.Count >= 15)
-                {
-                    stderrTail.Dequeue();
-                }
-
-                stderrTail.Enqueue(line);
-
-                if (totalDuration == null)
-                {
-                    var durMatch = durationPattern.Match(line);
-                    if (durMatch.Success && TimeSpan.TryParse(durMatch.Groups["dur"].Value, out var dur))
-                    {
-                        totalDuration = dur;
-                    }
-                }
-
-                var timeMatch = progressPattern.Match(line);
-                if (timeMatch.Success && TimeSpan.TryParse(timeMatch.Groups["time"].Value, out var currentTime))
-                {
-                    if (currentTime > lastProgressTime)
-                    {
-                        lastProgressTime = currentTime;
-                    }
-
-                    if (totalDuration.HasValue && totalDuration.Value.TotalSeconds > 0)
-                    {
-                        task.Progress = Math.Min(99, (int)(currentTime.TotalSeconds / totalDuration.Value.TotalSeconds * 100));
-                    }
-                }
-
-                var sizeMatch = sizePattern.Match(line);
-                if (sizeMatch.Success && long.TryParse(sizeMatch.Groups["size"].Value, out var sizeKb))
-                {
-                    task.FileSizeBytes = sizeKb * 1024;
-                }
-            }
-        }, cancellationToken);
-
+        string? pacedTempDir = null;
         try
         {
-            await process.WaitForExitAsync(cancellationToken).ConfigureAwait(false);
-            await stderrTask.ConfigureAwait(false);
-        }
-        catch (OperationCanceledException)
-        {
-            if (!process.HasExited)
+            string videoInput = task.StreamUrl!;
+            string? audioInput = audioUrl;
+            var usingLocalPacedHls = false;
+
+            if (isMegaPlay)
             {
-                process.Kill(entireProcessTree: true);
+                pacedTempDir = Path.Combine(
+                    Path.GetTempPath(),
+                    $"aniworld_hls_{task.Id}_{Guid.NewGuid().ToString("N")[..8]}");
+                Directory.CreateDirectory(pacedTempDir);
+
+                var localInputs = await TryDownloadMegaPlayHlsPacedAsync(task, task.StreamUrl!, audioUrl, pacedTempDir, cancellationToken)
+                    .ConfigureAwait(false);
+                if (localInputs != null)
+                {
+                    videoInput = localInputs.Value.VideoPlaylistPath;
+                    audioInput = localInputs.Value.AudioPlaylistPath;
+                    usingLocalPacedHls = true;
+                    task.Progress = Math.Max(task.Progress, 96);
+                }
             }
 
-            throw;
-        }
+            var httpReferer = !usingLocalPacedHls && isMegaPlay
+                ? MegaPlayExtractor.RequiredReferer
+                : !usingLocalPacedHls && isNineAnimeZ ? NineAnimeZExtractor.RequiredReferer : null;
+            var httpOrigin = !usingLocalPacedHls && isMegaPlay
+                ? MegaPlayExtractor.RequiredOrigin
+                : !usingLocalPacedHls && isNineAnimeZ ? NineAnimeZExtractor.RequiredOrigin : null;
 
-        ValidateFfmpegOutcome(
-            process.ExitCode,
-            totalDuration,
-            lastProgressTime,
-            sawRateLimit,
-            firstRateLimitLine,
-            sawSegmentFailure,
-            firstSegmentFailureLine,
-            task.Provider,
-            stderrTail,
-            _logger);
+            ConfigureFfmpegInputs(
+                startInfo.ArgumentList,
+                videoInput,
+                audioInput,
+                usingLocalPacedHls,
+                httpReferer,
+                httpOrigin,
+                hlsCaps);
+
+            startInfo.ArgumentList.Add("-bsf:a");
+            startInfo.ArgumentList.Add("aac_adtstoasc");
+
+            if (!string.IsNullOrEmpty(audioLanguage))
+            {
+                startInfo.ArgumentList.Add("-metadata:s:a:0");
+                startInfo.ArgumentList.Add($"language={audioLanguage}");
+            }
+
+            startInfo.ArgumentList.Add("-y");
+            startInfo.ArgumentList.Add(task.OutputPath);
+
+            // Pass proxy to ffmpeg via the http_proxy environment variable
+            var proxyUrl = Plugin.Instance?.Configuration?.ProxyUrl;
+            if (!string.IsNullOrWhiteSpace(proxyUrl))
+            {
+                startInfo.Environment["http_proxy"] = proxyUrl;
+                startInfo.Environment["HTTP_PROXY"] = proxyUrl;
+            }
+
+            _logger.LogDebug("Running ffmpeg for: {Url} -> {Path}", videoInput, task.OutputPath);
+
+            using var process = new Process { StartInfo = startInfo };
+            process.Start();
+
+            var progressPattern = new Regex(@"time=(?<time>\d+:\d+:\d+\.\d+)", RegexOptions.Compiled);
+            var durationPattern = new Regex(@"Duration:\s*(?<dur>\d+:\d+:\d+\.\d+)", RegexOptions.Compiled);
+            var sizePattern = new Regex(@"size=\s*(?<size>\d+)kB", RegexOptions.Compiled);
+            TimeSpan? totalDuration = null;
+            var lastProgressTime = TimeSpan.Zero;
+            var sawRateLimit = false;
+            var sawSegmentFailure = false;
+            string? firstRateLimitLine = null;
+            string? firstSegmentFailureLine = null;
+            var stderrTail = new Queue<string>(15);
+
+            var stderrTask = Task.Run(async () =>
+            {
+                while (!process.StandardError.EndOfStream)
+                {
+                    var line = await process.StandardError.ReadLineAsync(cancellationToken).ConfigureAwait(false);
+                    if (line == null) continue;
+
+                    if (!sawRateLimit &&
+                        (line.Contains("HTTP error 429", StringComparison.OrdinalIgnoreCase) ||
+                         line.Contains("429 Too Many Requests", StringComparison.OrdinalIgnoreCase)))
+                    {
+                        sawRateLimit = true;
+                        firstRateLimitLine = line.Trim();
+                    }
+
+                    if (!sawSegmentFailure &&
+                        (line.Contains("failed too many times, skipping", StringComparison.OrdinalIgnoreCase) ||
+                         line.Contains("Failed to open segment", StringComparison.OrdinalIgnoreCase)))
+                    {
+                        sawSegmentFailure = true;
+                        firstSegmentFailureLine = line.Trim();
+                    }
+
+                    if (stderrTail.Count >= 15)
+                    {
+                        stderrTail.Dequeue();
+                    }
+
+                    stderrTail.Enqueue(line);
+
+                    if (totalDuration == null)
+                    {
+                        var durMatch = durationPattern.Match(line);
+                        if (durMatch.Success && TimeSpan.TryParse(durMatch.Groups["dur"].Value, out var dur))
+                        {
+                            totalDuration = dur;
+                        }
+                    }
+
+                    var timeMatch = progressPattern.Match(line);
+                    if (timeMatch.Success && TimeSpan.TryParse(timeMatch.Groups["time"].Value, out var currentTime))
+                    {
+                        if (currentTime > lastProgressTime)
+                        {
+                            lastProgressTime = currentTime;
+                        }
+
+                        if (!usingLocalPacedHls && totalDuration.HasValue && totalDuration.Value.TotalSeconds > 0)
+                        {
+                            task.Progress = Math.Min(99, (int)(currentTime.TotalSeconds / totalDuration.Value.TotalSeconds * 100));
+                        }
+                    }
+
+                    var sizeMatch = sizePattern.Match(line);
+                    if (!usingLocalPacedHls && sizeMatch.Success && long.TryParse(sizeMatch.Groups["size"].Value, out var sizeKb))
+                    {
+                        task.FileSizeBytes = sizeKb * 1024;
+                    }
+                }
+            }, cancellationToken);
+
+            try
+            {
+                await process.WaitForExitAsync(cancellationToken).ConfigureAwait(false);
+                await stderrTask.ConfigureAwait(false);
+            }
+            catch (OperationCanceledException)
+            {
+                if (!process.HasExited)
+                {
+                    process.Kill(entireProcessTree: true);
+                }
+
+                throw;
+            }
+
+            ValidateFfmpegOutcome(
+                process.ExitCode,
+                totalDuration,
+                lastProgressTime,
+                sawRateLimit,
+                firstRateLimitLine,
+                sawSegmentFailure,
+                firstSegmentFailureLine,
+                task.Provider,
+                stderrTail,
+                _logger);
+        }
+        finally
+        {
+            if (!string.IsNullOrEmpty(pacedTempDir))
+            {
+                try
+                {
+                    if (Directory.Exists(pacedTempDir))
+                    {
+                        Directory.Delete(pacedTempDir, recursive: true);
+                    }
+                }
+                catch (Exception ex)
+                {
+                    _logger.LogDebug(ex, "Failed to cleanup temp HLS directory: {Dir}", pacedTempDir);
+                }
+            }
+        }
     }
 
     internal static void ValidateFfmpegOutcome(
@@ -1400,6 +1432,299 @@ public class DownloadService
         }
     }
 
+    private static void ConfigureFfmpegInputs(
+        IList<string> args,
+        string videoInput,
+        string? audioInput,
+        bool isLocalHls,
+        string? httpReferer,
+        string? httpOrigin,
+        FfmpegHlsCapabilities? hlsCaps)
+    {
+        if (isLocalHls)
+        {
+            AddHlsExtensionOptions(args, hlsCaps);
+        }
+        else
+        {
+            AddHttpInputOptions(args, httpReferer, httpOrigin, hlsCaps);
+        }
+
+        args.Add("-i");
+        args.Add(videoInput);
+
+        if (!string.IsNullOrEmpty(audioInput))
+        {
+            if (isLocalHls)
+            {
+                AddHlsExtensionOptions(args, hlsCaps);
+            }
+            else
+            {
+                AddHttpInputOptions(args, httpReferer, httpOrigin, hlsCaps);
+            }
+
+            args.Add("-i");
+            args.Add(audioInput);
+            args.Add("-map");
+            args.Add("0:v:0");
+            args.Add("-map");
+            args.Add("1:a:0");
+            args.Add("-c:v");
+            args.Add("copy");
+            args.Add("-c:a");
+            args.Add("copy");
+        }
+        else
+        {
+            args.Add("-c");
+            args.Add("copy");
+        }
+    }
+
+    private async Task<(string VideoPlaylistPath, string? AudioPlaylistPath)?> TryDownloadMegaPlayHlsPacedAsync(
+        DownloadTask task,
+        string videoUrl,
+        string? audioUrl,
+        string tempDir,
+        CancellationToken cancellationToken)
+    {
+        var client = _httpClientFactory.CreateClient("AnimeKai");
+        var videoPlaylistBytes = await FetchMegaPlayBytesWithRetryAsync(client, videoUrl, cancellationToken).ConfigureAwait(false);
+        var videoPlaylistText = System.Text.Encoding.UTF8.GetString(videoPlaylistBytes);
+
+        // Master playlists (without resolved media variants) fall back directly to ffmpeg
+        if (videoPlaylistText.Contains("#EXT-X-STREAM-INF", StringComparison.OrdinalIgnoreCase))
+        {
+            return null;
+        }
+
+        string? audioPlaylistText = null;
+        if (!string.IsNullOrEmpty(audioUrl))
+        {
+            var audioPlaylistBytes = await FetchMegaPlayBytesWithRetryAsync(client, audioUrl, cancellationToken).ConfigureAwait(false);
+            audioPlaylistText = System.Text.Encoding.UTF8.GetString(audioPlaylistBytes);
+        }
+
+        var videoLines = videoPlaylistText.Split(new[] { "\r\n", "\n" }, StringSplitOptions.None);
+        var audioLines = audioPlaylistText?.Split(new[] { "\r\n", "\n" }, StringSplitOptions.None);
+
+        var totalSegments = CountHlsSegments(videoLines) + (audioLines != null ? CountHlsSegments(audioLines) : 0);
+        if (totalSegments == 0)
+        {
+            return null;
+        }
+
+        _logger.LogDebug(
+            "Downloading MegaPlay HLS paced ({Total} segments at {DelayMs}ms spacing) for {Title}",
+            totalSegments, MegaPlaySegmentDelayMs, task.SeriesTitle);
+
+        var completedSegments = 0;
+        long totalBytes = 0;
+
+        void OnSegmentSaved(long bytes)
+        {
+            completedSegments++;
+            totalBytes += bytes;
+            task.FileSizeBytes = totalBytes;
+            task.Progress = Math.Min(95, (int)((double)completedSegments / totalSegments * 95));
+        }
+
+        var localVideoPath = Path.Combine(tempDir, "video.m3u8");
+        await DownloadHlsPlaylistToDirAsync(
+            client, new Uri(videoUrl), videoLines, tempDir, "v", localVideoPath, OnSegmentSaved, cancellationToken)
+            .ConfigureAwait(false);
+
+        string? localAudioPath = null;
+        if (!string.IsNullOrEmpty(audioUrl) && audioLines != null)
+        {
+            localAudioPath = Path.Combine(tempDir, "audio.m3u8");
+            await DownloadHlsPlaylistToDirAsync(
+                client, new Uri(audioUrl), audioLines, tempDir, "a", localAudioPath, OnSegmentSaved, cancellationToken)
+                .ConfigureAwait(false);
+        }
+
+        return (localVideoPath, localAudioPath);
+    }
+
+    private static int CountHlsSegments(string[] lines)
+    {
+        var count = 0;
+        foreach (var raw in lines)
+        {
+            var line = raw.Trim();
+            if (!string.IsNullOrEmpty(line) && !line.StartsWith('#'))
+            {
+                count++;
+            }
+        }
+
+        return count;
+    }
+
+    private async Task DownloadHlsPlaylistToDirAsync(
+        HttpClient client,
+        Uri playlistUri,
+        string[] lines,
+        string tempDir,
+        string prefix,
+        string localPlaylistPath,
+        Action<long> onSegmentSaved,
+        CancellationToken cancellationToken)
+    {
+        var rewritten = new System.Text.StringBuilder(lines.Length * 32);
+        var segIndex = 0;
+        var auxIndex = 0;
+        var uriAttrPattern = new Regex(@"URI=""(?<uri>[^""]+)""", RegexOptions.IgnoreCase);
+
+        foreach (var rawLine in lines)
+        {
+            var trimmed = rawLine.Trim();
+            if (string.IsNullOrEmpty(trimmed))
+            {
+                continue;
+            }
+
+            if (trimmed.StartsWith('#'))
+            {
+                if ((trimmed.StartsWith("#EXT-X-KEY:", StringComparison.OrdinalIgnoreCase) ||
+                     trimmed.StartsWith("#EXT-X-MAP:", StringComparison.OrdinalIgnoreCase)) &&
+                    uriAttrPattern.Match(trimmed) is { Success: true } attrMatch)
+                {
+                    var resolvedAux = new Uri(playlistUri, attrMatch.Groups["uri"].Value).ToString();
+                    var auxBytes = await FetchMegaPlayBytesWithRetryAsync(client, resolvedAux, cancellationToken)
+                        .ConfigureAwait(false);
+                    var auxName = $"{prefix}_aux_{auxIndex++:D3}.bin";
+                    await File.WriteAllBytesAsync(Path.Combine(tempDir, auxName), auxBytes, cancellationToken)
+                        .ConfigureAwait(false);
+                    trimmed = uriAttrPattern.Replace(trimmed, $"URI=\"{auxName}\"", 1);
+                }
+
+                rewritten.AppendLine(trimmed);
+                continue;
+            }
+
+            var segmentUrl = new Uri(playlistUri, trimmed).ToString();
+            var segBytes = await FetchMegaPlayBytesWithRetryAsync(client, segmentUrl, cancellationToken)
+                .ConfigureAwait(false);
+            var segFileName = $"{prefix}_{segIndex++:D5}.ts";
+            await File.WriteAllBytesAsync(Path.Combine(tempDir, segFileName), segBytes, cancellationToken)
+                .ConfigureAwait(false);
+
+            onSegmentSaved(segBytes.Length);
+            rewritten.AppendLine(segFileName);
+        }
+
+        await File.WriteAllTextAsync(localPlaylistPath, rewritten.ToString(), cancellationToken)
+            .ConfigureAwait(false);
+    }
+
+    private async Task<byte[]> FetchMegaPlayBytesWithRetryAsync(
+        HttpClient client,
+        string url,
+        CancellationToken cancellationToken)
+    {
+        for (var attempt = 0; attempt <= MegaPlaySegmentMaxRetries; attempt++)
+        {
+            await AcquireMegaPlaySlotAsync(cancellationToken).ConfigureAwait(false);
+
+            try
+            {
+                using var req = new HttpRequestMessage(HttpMethod.Get, url);
+                req.Headers.TryAddWithoutValidation("User-Agent", MegaPlayExtractor.BrowserUserAgent);
+                req.Headers.TryAddWithoutValidation("Referer", MegaPlayExtractor.RequiredReferer);
+                req.Headers.TryAddWithoutValidation("Origin", MegaPlayExtractor.RequiredOrigin);
+
+                using var resp = await client.SendAsync(req, HttpCompletionOption.ResponseContentRead, cancellationToken)
+                    .ConfigureAwait(false);
+
+                if (resp.StatusCode == System.Net.HttpStatusCode.TooManyRequests)
+                {
+                    var retryDelta = resp.Headers.RetryAfter?.Delta
+                        ?? (resp.Headers.RetryAfter?.Date.HasValue == true
+                            ? resp.Headers.RetryAfter.Date.Value - DateTimeOffset.UtcNow
+                            : (TimeSpan?)null);
+                    var retrySeconds = retryDelta?.TotalSeconds ?? 0;
+
+                    if (retrySeconds > 45 || attempt >= MegaPlaySegmentMaxRetries)
+                    {
+                        throw new RateLimitException(
+                            $"HTTP 429 rate limit (MegaPlay): HTTP error 429 Too Many Requests (Retry-After={retrySeconds:0}s)");
+                    }
+
+                    var wait = retryDelta.HasValue && retryDelta.Value > TimeSpan.Zero
+                        ? retryDelta.Value + TimeSpan.FromSeconds(1)
+                        : TimeSpan.FromSeconds(5 * (attempt + 1));
+                    _logger.LogDebug("MegaPlay segment 429 short burst wait {Seconds:0.0}s for {Url}", wait.TotalSeconds, url);
+                    await Task.Delay(wait, cancellationToken).ConfigureAwait(false);
+                    continue;
+                }
+
+                resp.EnsureSuccessStatusCode();
+                return await resp.Content.ReadAsByteArrayAsync(cancellationToken).ConfigureAwait(false);
+            }
+            catch (RateLimitException)
+            {
+                throw;
+            }
+            catch (HttpRequestException ex) when (attempt < MegaPlaySegmentMaxRetries)
+            {
+                _logger.LogDebug(ex, "Transient error fetching MegaPlay HLS resource (attempt {Attempt}): {Url}", attempt + 1, url);
+                await Task.Delay(TimeSpan.FromSeconds(1 << attempt), cancellationToken).ConfigureAwait(false);
+            }
+        }
+
+        throw new InvalidOperationException($"Failed to fetch MegaPlay HLS resource after retries: {url}");
+    }
+
+    private async Task AcquireMegaPlaySlotAsync(CancellationToken cancellationToken)
+    {
+        await _megaPlayPacingLock.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            var nowTicks = DateTime.UtcNow.Ticks;
+            var delayTicks = _nextMegaPlayRequestTicks - nowTicks;
+            if (delayTicks > 0)
+            {
+                await Task.Delay(TimeSpan.FromTicks(delayTicks), cancellationToken).ConfigureAwait(false);
+            }
+
+            _nextMegaPlayRequestTicks = DateTime.UtcNow.Ticks + TimeSpan.FromMilliseconds(MegaPlaySegmentDelayMs).Ticks;
+        }
+        finally
+        {
+            _megaPlayPacingLock.Release();
+        }
+    }
+
+    private static void AddHlsExtensionOptions(
+        IList<string> args,
+        FfmpegHlsCapabilities? hlsCaps)
+    {
+        if (hlsCaps == null)
+        {
+            return;
+        }
+
+        if (hlsCaps.SupportsAllowedExtensions)
+        {
+            args.Add("-allowed_extensions");
+            args.Add("ALL");
+        }
+
+        if (hlsCaps.SupportsAllowedSegmentExtensions)
+        {
+            args.Add("-allowed_segment_extensions");
+            args.Add("ALL");
+        }
+
+        if (hlsCaps.SupportsExtensionPicky)
+        {
+            args.Add("-extension_picky");
+            args.Add("0");
+        }
+    }
+
     private static void AddHttpInputOptions(
         IList<string> args,
         string? referer,
@@ -1413,26 +1738,7 @@ public class DownloadService
         args.Add("-reconnect_delay_max");
         args.Add("5");
 
-        if (hlsCaps != null)
-        {
-            if (hlsCaps.SupportsAllowedExtensions)
-            {
-                args.Add("-allowed_extensions");
-                args.Add("ALL");
-            }
-
-            if (hlsCaps.SupportsAllowedSegmentExtensions)
-            {
-                args.Add("-allowed_segment_extensions");
-                args.Add("ALL");
-            }
-
-            if (hlsCaps.SupportsExtensionPicky)
-            {
-                args.Add("-extension_picky");
-                args.Add("0");
-            }
-        }
+        AddHlsExtensionOptions(args, hlsCaps);
 
         if (string.IsNullOrEmpty(referer))
         {
