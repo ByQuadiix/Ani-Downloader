@@ -8,6 +8,14 @@
     "category": "General",
     "versions": [
       {
+        "version": "3.0.0.6",
+        "changelog": "v3.0.0.6\n- Feature: Pace MegaPlay HLS segment downloads (~220ms global spacing across workers, sequential video then audio) to avoid Cloudflare HTTP 429 rate limits before muxing locally with ffmpeg\n- Fix: Respect per-segment HTTP 429 Retry-After headers (short retries up to 45s per segment, long blocks escalate immediately to the 5m/60m cooldown gate)",
+        "targetAbi": "10.11.0.0",
+        "sourceUrl": "https://github.com/ByQuadiix/Ani-Downloader/releases/download/v3.0.0.6/jellyfin-aniworld-downloader-v3.0.0.6.zip",
+        "checksum": "460195a553e78d68a59beab772025743",
+        "timestamp": "2026-12-13T17:52:13Z"
+      },
+      {
         "version": "3.0.0.5",
         "changelog": "v3.0.0.5\n- Fix: Restore redirect-following HTTP handler for AnimeKai so /watch/{slug} -> /ep-1 redirects do not trigger HTTP 500 on Linux\n- Fix: Add followRedirects support to CurlImpersonateHandler (enabled for 9anime, disabled for CoverImages)",
         "targetAbi": "10.11.0.0",
