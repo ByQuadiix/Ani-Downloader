@@ -34,6 +34,9 @@ public class DownloadService
     private readonly AniWorldService _aniWorldService;
     private readonly StoService _stoService;
     private readonly FilmoService _filmoService;
+    private readonly FilmPalastService _filmPalastService;
+    private readonly MegaKinoService _megaKinoService;
+    private readonly MoflixService _moflixService;
     private readonly AnimeKaiService _animeKaiService;
     private readonly NineAnimeService _nineAnimeService;
     private readonly IHttpClientFactory _httpClientFactory;
@@ -73,6 +76,9 @@ public class DownloadService
         AniWorldService aniWorldService,
         StoService stoService,
         FilmoService filmoService,
+        FilmPalastService filmPalastService,
+        MegaKinoService megaKinoService,
+        MoflixService moflixService,
         AnimeKaiService animeKaiService,
         NineAnimeService nineAnimeService,
         IHttpClientFactory httpClientFactory,
@@ -85,6 +91,9 @@ public class DownloadService
         _aniWorldService = aniWorldService;
         _stoService = stoService;
         _filmoService = filmoService;
+        _filmPalastService = filmPalastService;
+        _megaKinoService = megaKinoService;
+        _moflixService = moflixService;
         _animeKaiService = animeKaiService;
         _nineAnimeService = nineAnimeService;
         _httpClientFactory = httpClientFactory;
@@ -159,6 +168,21 @@ public class DownloadService
         if (string.Equals(source, "filmo", StringComparison.OrdinalIgnoreCase))
         {
             return _filmoService;
+        }
+
+        if (string.Equals(source, "filmpalast", StringComparison.OrdinalIgnoreCase))
+        {
+            return _filmPalastService;
+        }
+
+        if (string.Equals(source, "megakino", StringComparison.OrdinalIgnoreCase))
+        {
+            return _megaKinoService;
+        }
+
+        if (string.Equals(source, "moflix", StringComparison.OrdinalIgnoreCase))
+        {
+            return _moflixService;
         }
 
         if (string.Equals(source, "animekai", StringComparison.OrdinalIgnoreCase))
@@ -1015,7 +1039,10 @@ public class DownloadService
         }
 
         if (string.Equals(source, "sto", StringComparison.OrdinalIgnoreCase) ||
-            string.Equals(source, "filmo", StringComparison.OrdinalIgnoreCase))
+            string.Equals(source, "filmo", StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(source, "filmpalast", StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(source, "megakino", StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(source, "moflix", StringComparison.OrdinalIgnoreCase))
         {
             return langKey switch
             {
