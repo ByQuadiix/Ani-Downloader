@@ -8,6 +8,14 @@
     "category": "General",
     "versions": [
       {
+        "version": "3.0.0.7",
+        "changelog": "v3.0.0.7\n- Fix: Route MegaKino, FilmPalast, and Moflix downloads through their respective services in DownloadService instead of falling back to AniWorld\n- Fix: Map LanguageDisplayName for MegaKino, FilmPalast, and Moflix consistently (language key 2 -> English Dub)",
+        "targetAbi": "10.11.0.0",
+        "sourceUrl": "https://github.com/ByQuadiix/Ani-Downloader/releases/download/v3.0.0.7/jellyfin-aniworld-downloader-v3.0.0.7.zip",
+        "checksum": "ab32011674a69c409159d2e12d655c37",
+        "timestamp": "2026-12-15T21:35:00Z"
+      },
+      {
         "version": "3.0.0.6",
         "changelog": "v3.0.0.6\n- Feature: Pace MegaPlay HLS segment downloads (~220ms global spacing across workers, sequential video then audio) to avoid Cloudflare HTTP 429 rate limits before muxing locally with ffmpeg\n- Fix: Respect per-segment HTTP 429 Retry-After headers (short retries up to 45s per segment, long blocks escalate immediately to the 5m/60m cooldown gate)",
         "targetAbi": "10.11.0.0",
