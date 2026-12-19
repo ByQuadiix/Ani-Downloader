@@ -628,4 +628,9 @@ public class EpisodeDetails
     /// Value: dictionary of provider name to redirect URL.
     /// </summary>
     public Dictionary<string, Dictionary<string, string>> ProvidersByLanguage { get; set; } = new();
+
+    /// <summary>
+    /// Gets or sets host labels listed on the page for which the plugin has no extractor.
+    /// </summary>
+    public List<string> UnsupportedProviders { get; set; } = new();
 }

@@ -45,7 +45,7 @@ public class NineAnimeService : StreamingSiteService
         RegexOptions.IgnoreCase | RegexOptions.Compiled);
 
     private static readonly Regex WatchHrefPattern = new(
-        @"href=""(?<href>/watch/(?<slug>[a-zA-Z0-9\-_]+)-episode-(?<num>\d+)[^""]*)""",
+        @"href=""(?<href>(?:/watch/(?<slug>[a-zA-Z0-9\-_]+)-episode-(?<num>\d+)|/(?<slug>[a-zA-Z0-9\-_]+)-ep-(?<num>\d+))[^""]*)""",
         RegexOptions.IgnoreCase | RegexOptions.Compiled);
 
     private static readonly Regex HeroTitlePattern = new(
@@ -85,7 +85,11 @@ public class NineAnimeService : StreamingSiteService
         RegexOptions.Singleline | RegexOptions.IgnoreCase | RegexOptions.Compiled);
 
     private static readonly Regex SeriesSlugSuffixPattern = new(
-        @"-episode-\d+$",
+        @"-(?:episode|ep)-\d+$",
+        RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
+    private static readonly Regex RootWatchPathPattern = new(
+        @"^/(?<slug>[a-zA-Z0-9\-_]+)-(?:ep|episode)-\d+$",
         RegexOptions.IgnoreCase | RegexOptions.Compiled);
 
     private static readonly Regex MovieMarkerSuffixPattern = new(
@@ -116,7 +120,7 @@ public class NineAnimeService : StreamingSiteService
     protected override string SearchUrl => "https://9anime.mov/search";
 
     /// <inheritdoc />
-    protected override string SeriesPathPrefix => "/anime/";
+    protected override string SeriesPathPrefix => "/";
 
     /// <inheritdoc />
     protected override string PopularPath => "/search?sort=popular";
@@ -502,13 +506,19 @@ public class NineAnimeService : StreamingSiteService
         {
             var segment = path["/watch/".Length..];
             var slug = SeriesSlugSuffixPattern.Replace(segment, string.Empty);
-            return $"{BaseUrl}/anime/{slug}";
+            return $"{BaseUrl}/{slug}";
         }
 
         if (path.StartsWith("/anime/", StringComparison.OrdinalIgnoreCase))
         {
             var slug = path["/anime/".Length..];
-            return $"{BaseUrl}/anime/{slug}";
+            return $"{BaseUrl}/{slug}";
+        }
+
+        var rootWatchMatch = RootWatchPathPattern.Match(path);
+        if (rootWatchMatch.Success)
+        {
+            return $"{BaseUrl}/{rootWatchMatch.Groups["slug"].Value}";
         }
 
         return $"{BaseUrl}{path}";
@@ -531,6 +541,12 @@ public class NineAnimeService : StreamingSiteService
         {
             var segment = path["/watch/".Length..];
             return SeriesSlugSuffixPattern.Replace(segment, string.Empty);
+        }
+
+        var trimmed = path.Trim('/');
+        if (!string.IsNullOrEmpty(trimmed) && !trimmed.Contains('/') && !string.Equals(trimmed, "search", StringComparison.OrdinalIgnoreCase))
+        {
+            return SeriesSlugSuffixPattern.Replace(trimmed, string.Empty);
         }
 
         return null;

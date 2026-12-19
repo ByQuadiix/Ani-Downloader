@@ -448,14 +448,16 @@ public class DownloadService
         task.FailedProviders.Clear();
 
         // Try primary provider first, then fallback if configured
-        if (!await TryDownloadWithRetriesAsync(task, token).ConfigureAwait(false))
+        var (primaryOk, skipFallback) = await TryDownloadWithRetriesAsync(task, token).ConfigureAwait(false);
+        if (!primaryOk)
         {
             task.FailedProviders.Add(task.Provider);
 
             var config = Plugin.Instance?.Configuration;
             var fallbackProvider = config?.GetFallbackProvider(task.Source) ?? string.Empty;
 
-            if (!string.IsNullOrEmpty(fallbackProvider) &&
+            if (!skipFallback &&
+                !string.IsNullOrEmpty(fallbackProvider) &&
                 !fallbackProvider.Equals("None", StringComparison.OrdinalIgnoreCase) &&
                 !fallbackProvider.Equals(originalProvider, StringComparison.OrdinalIgnoreCase) &&
                 !task.FailedProviders.Contains(fallbackProvider) &&
@@ -474,7 +476,8 @@ public class DownloadService
 
                 CleanupFileOnCancel(task.OutputPath, task.Source, task.Language, task.EpisodeUrl);
 
-                if (await TryDownloadWithRetriesAsync(task, token).ConfigureAwait(false))
+                var (fallbackOk, _) = await TryDownloadWithRetriesAsync(task, token).ConfigureAwait(false);
+                if (fallbackOk)
                 {
                     return;
                 }
@@ -492,9 +495,10 @@ public class DownloadService
 
     /// <summary>
     /// Attempts to download with the current task.Provider, retrying up to MaxRetries times.
-    /// Returns true if download completed successfully, false if all retries exhausted.
+    /// Returns <c>Succeeded = true</c> if download completed (or was cancelled), and
+    /// <c>SkipFallback = true</c> when retrying another provider cannot succeed (e.g. the page lists no supported providers).
     /// </summary>
-    private async Task<bool> TryDownloadWithRetriesAsync(DownloadTask task, CancellationToken token)
+    private async Task<(bool Succeeded, bool SkipFallback)> TryDownloadWithRetriesAsync(DownloadTask task, CancellationToken token)
     {
         var maxRetries = task.MaxRetries;
         var skipRetryDelay = false;
@@ -506,7 +510,7 @@ public class DownloadService
                 task.Status = DownloadStatus.Cancelled;
                 _historyService.UpdateDownload(task);
                 CleanupFileOnCancel(task.OutputPath, task.Source, task.Language, task.EpisodeUrl);
-                return true;
+                return (true, true);
             }
 
             if (attempt > 0 && !skipRetryDelay)
@@ -528,7 +532,7 @@ public class DownloadService
                     task.Status = DownloadStatus.Cancelled;
                     _historyService.UpdateDownload(task);
                     CleanupFileOnCancel(task.OutputPath, task.Source, task.Language, task.EpisodeUrl);
-                    return true;
+                    return (true, true);
                 }
 
                 task.Error = null;
@@ -545,14 +549,14 @@ public class DownloadService
                 {
                     _historyService.UpdateDownload(task);
                     TriggerLibraryScan(task.OutputPath);
-                    return true;
+                    return (true, false);
                 }
 
                 if (task.Status == DownloadStatus.Cancelled)
                 {
                     _historyService.UpdateDownload(task);
                     CleanupFileOnCancel(task.OutputPath, task.Source, task.Language, task.EpisodeUrl);
-                    return true;
+                    return (true, true);
                 }
             }
             catch (OperationCanceledException) when (token.IsCancellationRequested)
@@ -561,7 +565,7 @@ public class DownloadService
                 task.Status = DownloadStatus.Cancelled;
                 _historyService.UpdateDownload(task);
                 CleanupFileOnCancel(task.OutputPath, task.Source, task.Language, task.EpisodeUrl);
-                return true;
+                return (true, true);
             }
             catch (OperationCanceledException ex)
             {
@@ -577,7 +581,7 @@ public class DownloadService
                     _historyService.UpdateDownload(task);
                     _logger.LogError(ex, "Download failed for {Url} after {Attempts} attempts with {Provider} (timeout)",
                         task.EpisodeUrl, maxRetries + 1, task.Provider);
-                    return false;
+                    return (false, false);
                 }
 
                 continue;
@@ -590,7 +594,7 @@ public class DownloadService
                 _historyService.UpdateDownload(task);
                 _logger.LogWarning("Download of {Url} with {Provider} stopped: {Reason}",
                     task.EpisodeUrl, task.Provider, ex.Message);
-                return false;
+                return (false, ex.SkipFallback);
             }
             catch (RateLimitException ex)
             {
@@ -617,7 +621,7 @@ public class DownloadService
                 _historyService.UpdateDownload(task);
                 _logger.LogWarning("Download of {Url} with {Provider} stopped: {Reason}",
                     task.EpisodeUrl, task.Provider, ex.Message);
-                return false;
+                return (false, true);
             }
             catch (Exception ex)
             {
@@ -633,12 +637,12 @@ public class DownloadService
                     _historyService.UpdateDownload(task);
                     _logger.LogError(ex, "Download failed for {Url} after {Attempts} attempts with {Provider}",
                         task.EpisodeUrl, maxRetries + 1, task.Provider);
-                    return false;
+                    return (false, false);
                 }
             }
         }
 
-        return false;
+        return (false, false);
     }
 
     private async Task ExecuteDownloadAsync(DownloadTask task, CancellationToken token)
@@ -777,14 +781,25 @@ public class DownloadService
 
             ApplyFilmTitleToOutputPath(task);
 
+            if (details.ProvidersByLanguage.Count == 0 || details.ProvidersByLanguage.Values.All(p => p.Count == 0))
+            {
+                var unsupportedHint = details.UnsupportedProviders.Count > 0
+                    ? $" (found unsupported host(s): {string.Join(", ", details.UnsupportedProviders)})"
+                    : string.Empty;
+                throw new ProviderUnavailableException(
+                    $"No supported providers available for this title{unsupportedHint}",
+                    skipFallback: true);
+            }
+
             if (!details.ProvidersByLanguage.TryGetValue(task.Language, out var providers) ||
                 !providers.TryGetValue(task.Provider, out var redirectUrl))
             {
                 var fallbackResult = TryFindFallbackProvider(details, task.Language, task.Provider, task.FailedProviders);
                 if (fallbackResult == null)
                 {
+                    var availableLangs = string.Join(", ", details.ProvidersByLanguage.Keys.Select(k => LanguageDisplayName(k, task.Source)));
                     throw new ProviderUnavailableException(
-                        $"Provider {task.Provider} not available for language key {task.Language}, and no fallback found");
+                        $"Provider {task.Provider} not available for {LanguageDisplayName(task.Language, task.Source)} (available: {availableLangs})");
                 }
 
                 redirectUrl = fallbackResult.Value.url;
@@ -918,7 +933,7 @@ public class DownloadService
                 return null;
             }
 
-            var providerPriority = new[] { "VOE", "Filemoon", "Vidmoly", "Vidoza", "MegaPlay", "NineAnimeZ" };
+            var providerPriority = new[] { "VOE", "Filemoon", "Vidmoly", "Vidoza", "Vidara", "MegaPlay", "NineAnimeZ" };
             var extractorNames = _extractors.Select(e => e.ProviderName).ToHashSet(StringComparer.OrdinalIgnoreCase);
 
             bool IsExcluded(string name) =>
@@ -2024,10 +2039,13 @@ public enum DownloadStatus
 
 internal sealed class ProviderUnavailableException : InvalidOperationException
 {
-    public ProviderUnavailableException(string message)
+    public ProviderUnavailableException(string message, bool skipFallback = false)
         : base(message)
     {
+        SkipFallback = skipFallback;
     }
+
+    public bool SkipFallback { get; }
 }
 
 internal sealed class RateLimitException : InvalidOperationException

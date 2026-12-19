@@ -35,6 +35,14 @@ public static class UrlValidator
         RegexOptions.Compiled | RegexOptions.IgnoreCase);
 
     /// <summary>
+    /// Returns true when the given hostname belongs to the rotating MegaKino domain family.
+    /// </summary>
+    public static bool IsMegaKinoHost(string host)
+    {
+        return !string.IsNullOrWhiteSpace(host) && MegaKinoHostPattern.IsMatch(host);
+    }
+
+    /// <summary>
     /// Validates that a URL belongs to an allowed streaming site (aniworld.to, s.to or filmo.to).
     /// Prevents SSRF by rejecting URLs pointing to internal networks or other domains.
     /// </summary>

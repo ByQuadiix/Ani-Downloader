@@ -77,6 +77,7 @@ public class PluginServiceRegistrator : IPluginServiceRegistrator
         serviceCollection.AddSingleton<IStreamExtractor, VoeExtractor>();
         serviceCollection.AddSingleton<IStreamExtractor, VidozaExtractor>();
         serviceCollection.AddSingleton<IStreamExtractor, VidmolyExtractor>();
+        serviceCollection.AddSingleton<IStreamExtractor, VidaraExtractor>();
         serviceCollection.AddSingleton<IStreamExtractor, FilemoonExtractor>();
         serviceCollection.AddSingleton<IStreamExtractor, MegaKinoExtractor>();
         serviceCollection.AddSingleton<IStreamExtractor, MoflixClickExtractor>();

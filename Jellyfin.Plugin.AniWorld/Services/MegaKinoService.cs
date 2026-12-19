@@ -5,6 +5,7 @@ using System.Net.Http;
 using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
+using Jellyfin.Plugin.AniWorld.Helpers;
 using Microsoft.Extensions.Logging;
 
 namespace Jellyfin.Plugin.AniWorld.Services;
@@ -78,6 +79,12 @@ public class MegaKinoService : StreamingSiteService
 
     private readonly SemaphoreSlim _domainLock = new(1, 1);
     private string? _domain;
+    private string? _lastDomainNotice;
+
+    /// <summary>
+    /// Gets the most recent automatic domain-rotation notice for display to administrators.
+    /// </summary>
+    public string? LastDomainNotice => Volatile.Read(ref _lastDomainNotice);
 
     /// <summary>
     /// Initializes a new instance of the <see cref="MegaKinoService"/> class.
@@ -117,12 +124,36 @@ public class MegaKinoService : StreamingSiteService
     // ── Domain resolution ────────────────────────────────────────────
 
     /// <summary>
+    /// Updates the cached MegaKino domain when an allowed rotating-domain redirect is observed
+    /// (for example <c>megakino32.com</c> redirecting to <c>megakino33.com</c>).
+    /// </summary>
+    public void NotifyDomainRedirect(string oldHost, string newHost)
+    {
+        if (!UrlValidator.IsMegaKinoHost(newHost))
+        {
+            return;
+        }
+
+        var normalizedNew = newHost.Trim().ToLowerInvariant();
+        var previous = Volatile.Read(ref _domain);
+        if (string.Equals(previous, normalizedNew, StringComparison.OrdinalIgnoreCase))
+        {
+            return;
+        }
+
+        Volatile.Write(ref _domain, normalizedNew);
+        var notice = $"MegaKino domain rotated automatically from {oldHost} to {normalizedNew}.";
+        Volatile.Write(ref _lastDomainNotice, notice);
+        Logger.LogInformation("{Notice}", notice);
+    }
+
+    /// <summary>
     /// Resolves the current MegaKino domain from the public tracker, caching it.
     /// </summary>
-    private async Task<string> GetDomainAsync(CancellationToken cancellationToken)
+    private async Task<string> GetDomainAsync(CancellationToken cancellationToken, bool forceRefresh = false)
     {
-        var cached = _domain;
-        if (cached != null)
+        var cached = Volatile.Read(ref _domain);
+        if (!forceRefresh && cached != null)
         {
             return cached;
         }
@@ -130,11 +161,12 @@ public class MegaKinoService : StreamingSiteService
         await _domainLock.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
-            if (_domain != null)
+            if (!forceRefresh && _domain != null)
             {
                 return _domain;
             }
 
+            var previous = _domain;
             var response = await HttpClient.GetAsync(DomainSource, cancellationToken).ConfigureAwait(false);
             response.EnsureSuccessStatusCode();
             var text = (await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false)).Trim().ToLowerInvariant();
@@ -145,9 +177,19 @@ public class MegaKinoService : StreamingSiteService
                 throw new InvalidOperationException($"MegaKino domain tracker returned an invalid domain: {text}");
             }
 
-            _domain = text;
-            Logger.LogInformation("Resolved MegaKino domain: {Domain}", _domain);
-            return _domain;
+            Volatile.Write(ref _domain, text);
+            if (previous != null && !string.Equals(previous, text, StringComparison.OrdinalIgnoreCase))
+            {
+                var notice = $"MegaKino domain rotated automatically from {previous} to {text}.";
+                Volatile.Write(ref _lastDomainNotice, notice);
+                Logger.LogInformation("{Notice}", notice);
+            }
+            else
+            {
+                Logger.LogInformation("Resolved MegaKino domain: {Domain}", text);
+            }
+
+            return text;
         }
         finally
         {
@@ -164,6 +206,25 @@ public class MegaKinoService : StreamingSiteService
     private async Task<string> FetchMegaKinoAsync(string path, CancellationToken cancellationToken)
     {
         var domain = await GetDomainAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            return await FetchMegaKinoFromDomainAsync(domain, path, cancellationToken).ConfigureAwait(false);
+        }
+        catch (HttpRequestException ex)
+        {
+            Logger.LogInformation(ex, "MegaKino request failed on {Domain}; refreshing domain from tracker and retrying", domain);
+            var refreshedDomain = await GetDomainAsync(cancellationToken, forceRefresh: true).ConfigureAwait(false);
+            if (string.Equals(refreshedDomain, domain, StringComparison.OrdinalIgnoreCase))
+            {
+                throw;
+            }
+
+            return await FetchMegaKinoFromDomainAsync(refreshedDomain, path, cancellationToken).ConfigureAwait(false);
+        }
+    }
+
+    private async Task<string> FetchMegaKinoFromDomainAsync(string domain, string path, CancellationToken cancellationToken)
+    {
         var baseUrl = $"https://{domain}";
 
         await EnsureTokenAsync(baseUrl, cancellationToken).ConfigureAwait(false);

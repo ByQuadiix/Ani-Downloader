@@ -209,6 +209,12 @@ public class AniWorldController : ControllerBase
     public ActionResult GetEnabledSources()
     {
         var config = Plugin.Instance?.Configuration;
+        var adminNotices = new List<string>();
+        if (User.IsInRole("Administrator") && !string.IsNullOrEmpty(_megaKinoService.LastDomainNotice))
+        {
+            adminNotices.Add(_megaKinoService.LastDomainNotice);
+        }
+
         return Ok(new
         {
             aniworld = config?.AniWorldConfig.Enabled ?? true,
@@ -222,7 +228,8 @@ public class AniWorldController : ControllerBase
             aniWorldOnlyGerman = config?.AniWorldConfig.OnlyGermanLanguages ?? false,
             proxyCoverImages = config?.ProxyCoverImages ?? true,
             maintenanceMode = config?.MaintenanceMode ?? false,
-            maintenanceMessage = config?.MaintenanceMessage ?? string.Empty
+            maintenanceMessage = config?.MaintenanceMessage ?? string.Empty,
+            adminNotices
         });
     }
 
@@ -252,47 +259,99 @@ public class AniWorldController : ControllerBase
 
         try
         {
-            using var request = new HttpRequestMessage(HttpMethod.Get, url);
-            if (Uri.TryCreate(url, UriKind.Absolute, out var coverUri)
-                && coverUri.Host.Contains("9anime.mov", StringComparison.OrdinalIgnoreCase))
-            {
-                request.Headers.TryAddWithoutValidation("Referer", "https://9anime.mov/");
-            }
+            const int maxRedirects = 3;
+            var client = _httpClientFactory.CreateClient("CoverImages");
+            var currentUrl = url;
+            HttpResponseMessage? response = null;
 
-            using var response = await _httpClientFactory.CreateClient("CoverImages")
-                .SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken)
-                .ConfigureAwait(false);
-            if (!response.IsSuccessStatusCode)
+            try
             {
-                _logger.LogWarning("Cover image fetch returned HTTP {Status} for {Url}", (int)response.StatusCode, url);
-                return StatusCode((int)response.StatusCode);
-            }
+                for (var hop = 0; hop <= maxRedirects; hop++)
+                {
+                    using var request = new HttpRequestMessage(HttpMethod.Get, currentUrl);
+                    if (Uri.TryCreate(currentUrl, UriKind.Absolute, out var coverUri)
+                        && coverUri.Host.Contains("9anime.mov", StringComparison.OrdinalIgnoreCase))
+                    {
+                        request.Headers.TryAddWithoutValidation("Referer", "https://9anime.mov/");
+                    }
 
-            const int maxBytes = 5 * 1024 * 1024;
-            if (response.Content.Headers.ContentLength > maxBytes)
-            {
-                return StatusCode(StatusCodes.Status413PayloadTooLarge);
-            }
+                    response = await client
+                        .SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken)
+                        .ConfigureAwait(false);
 
-            var mime = response.Content.Headers.ContentType?.MediaType?.ToLowerInvariant();
-            if (mime != "image/jpeg" && mime != "image/png" && mime != "image/webp" && mime != "image/gif")
-            {
-                return StatusCode(StatusCodes.Status415UnsupportedMediaType);
-            }
+                    var statusCode = (int)response.StatusCode;
+                    var isRedirect = statusCode is 301 or 302 or 303 or 307 or 308;
+                    if (!isRedirect || hop == maxRedirects || response.Headers.Location == null)
+                    {
+                        break;
+                    }
 
-            await using var input = await response.Content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false);
-            await using var output = new MemoryStream();
-            var chunk = new byte[8192];
-            int n;
-            while ((n = await input.ReadAsync(chunk.AsMemory(), cancellationToken).ConfigureAwait(false)) > 0)
-            {
-                if (output.Length + n > maxBytes)
+                    if (!Uri.TryCreate(currentUrl, UriKind.Absolute, out var currentUri) ||
+                        !Uri.TryCreate(currentUri, response.Headers.Location, out var nextUri))
+                    {
+                        break;
+                    }
+
+                    var nextUrl = nextUri.ToString();
+                    var sameHost = string.Equals(currentUri.Host, nextUri.Host, StringComparison.OrdinalIgnoreCase);
+                    var bothMegaKino = UrlValidator.IsMegaKinoHost(currentUri.Host) && UrlValidator.IsMegaKinoHost(nextUri.Host);
+                    if ((!sameHost && !bothMegaKino) || !UrlValidator.IsValidCoverUrl(nextUrl))
+                    {
+                        _logger.LogWarning("Cover image redirect blocked ({Current} -> {Next})", currentUrl, nextUrl);
+                        break;
+                    }
+
+                    if (bothMegaKino && !sameHost)
+                    {
+                        _megaKinoService.NotifyDomainRedirect(currentUri.Host, nextUri.Host);
+                    }
+
+                    response.Dispose();
+                    response = null;
+                    currentUrl = nextUrl;
+                }
+
+                if (response == null)
+                {
+                    return StatusCode(StatusCodes.Status502BadGateway);
+                }
+
+                if (!response.IsSuccessStatusCode)
+                {
+                    _logger.LogWarning("Cover image fetch returned HTTP {Status} for {Url}", (int)response.StatusCode, currentUrl);
+                    return StatusCode((int)response.StatusCode);
+                }
+
+                const int maxBytes = 5 * 1024 * 1024;
+                if (response.Content.Headers.ContentLength > maxBytes)
                 {
                     return StatusCode(StatusCodes.Status413PayloadTooLarge);
                 }
-                await output.WriteAsync(chunk.AsMemory(0, n), cancellationToken).ConfigureAwait(false);
+
+                var mime = response.Content.Headers.ContentType?.MediaType?.ToLowerInvariant();
+                if (mime != "image/jpeg" && mime != "image/png" && mime != "image/webp" && mime != "image/gif")
+                {
+                    return StatusCode(StatusCodes.Status415UnsupportedMediaType);
+                }
+
+                await using var input = await response.Content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false);
+                await using var output = new MemoryStream();
+                var chunk = new byte[8192];
+                int n;
+                while ((n = await input.ReadAsync(chunk.AsMemory(), cancellationToken).ConfigureAwait(false)) > 0)
+                {
+                    if (output.Length + n > maxBytes)
+                    {
+                        return StatusCode(StatusCodes.Status413PayloadTooLarge);
+                    }
+                    await output.WriteAsync(chunk.AsMemory(0, n), cancellationToken).ConfigureAwait(false);
+                }
+                return File(output.ToArray(), mime);
             }
-            return File(output.ToArray(), mime);
+            finally
+            {
+                response?.Dispose();
+            }
         }
         catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
         {

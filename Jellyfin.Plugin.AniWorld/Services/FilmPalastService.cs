@@ -13,7 +13,7 @@ namespace Jellyfin.Plugin.AniWorld.Services;
 /// Service for the filmpalast.to movie website.
 /// Each /stream/{slug} page is a single movie listing provider links in
 /// <c>currentStreamLinks</c> blocks. Only providers that the plugin can
-/// extract (VOE, Filemoon/Byse, Vidmoly, Vidoza) are exposed.
+/// extract (VOE, Filemoon/Byse, Vidmoly, Vidoza, Vidara) are exposed.
 /// </summary>
 public class FilmPalastService : StreamingSiteService
 {
@@ -236,6 +236,15 @@ public class FilmPalastService : StreamingSiteService
             if (provider == null)
             {
                 Logger.LogDebug("Skipping filmpalast host '{Name}' ({Url}) — no extractor", name, embedUrl);
+                var label = !string.IsNullOrWhiteSpace(name)
+                    ? name
+                    : (Uri.TryCreate(embedUrl, UriKind.Absolute, out var unsupportedUri) ? unsupportedUri.Host : embedUrl);
+                if (!string.IsNullOrWhiteSpace(label) &&
+                    !details.UnsupportedProviders.Contains(label, StringComparer.OrdinalIgnoreCase))
+                {
+                    details.UnsupportedProviders.Add(label);
+                }
+
                 continue;
             }
 
@@ -382,6 +391,11 @@ public class FilmPalastService : StreamingSiteService
         if (host.Contains("vidoza"))
         {
             return "Vidoza";
+        }
+
+        if (host.Contains("vidara"))
+        {
+            return "Vidara";
         }
 
         return null;

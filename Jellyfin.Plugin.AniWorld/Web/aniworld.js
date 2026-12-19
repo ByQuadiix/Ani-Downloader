@@ -776,7 +776,11 @@ export default function (view, params) {
                 }
 
                 if (!hasAny) {
-                    html = '<div style="opacity:0.5;padding:0.5em">No providers available for this episode.</div>';
+                    if (details.UnsupportedProviders && details.UnsupportedProviders.length > 0) {
+                        html = '<div style="opacity:0.75;padding:0.5em">No supported providers available. Unsupported host(s) found: ' + esc(details.UnsupportedProviders.join(', ')) + '</div>';
+                    } else {
+                        html = '<div style="opacity:0.5;padding:0.5em">No providers available for this episode.</div>';
+                    }
                 }
 
                 panel.innerHTML = html;
@@ -1203,7 +1207,7 @@ export default function (view, params) {
                 if (title) html += ' - ' + esc(title);
                 html += '</strong>';
                 html += '<small>' + esc(rec.Provider) + ' \u00B7 ' + esc(langNames[rec.Language] || rec.Language);
-                if (rec.Error) html += ' \u00B7 ' + esc(rec.Error.substring(0, 60));
+                if (rec.Error) html += ' \u00B7 <span title="' + esc(rec.Error) + '">' + esc(rec.Error) + '</span>';
                 html += '</small>';
                 html += '</div>';
                 html += '<div class="aw-hist-meta">';
@@ -1474,6 +1478,15 @@ export default function (view, params) {
             if (banner && text) {
                 text.textContent = sources.maintenanceMessage || 'The downloader is currently under maintenance.';
                 banner.style.display = '';
+            }
+        }
+
+        if (!(params && params.sidebar) && Array.isArray(sources.adminNotices) && sources.adminNotices.length > 0) {
+            var noticeBanner = view.querySelector('#aw-admin-notice-banner');
+            var noticeText = view.querySelector('#aw-admin-notice-text');
+            if (noticeBanner && noticeText) {
+                noticeText.textContent = sources.adminNotices.join(' | ');
+                noticeBanner.style.display = '';
             }
         }
 

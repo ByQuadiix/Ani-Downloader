@@ -87,10 +87,11 @@ public static class PathHelper
         RegexOptions.Compiled | RegexOptions.IgnoreCase);
 
     /// <summary>
-    /// Regex to extract the episode number from a 9anime.mov episode URL (/watch/{slug}-episode-{n}).
+    /// Regex to extract the episode number from a 9anime.mov episode URL
+    /// (current <c>/{slug}-ep-{n}</c> and legacy <c>/watch/{slug}-episode-{n}</c>).
     /// </summary>
     public static readonly Regex NineAnimeEpisodeFromUrl = new(
-        @"9anime\.mov/watch/[^/]+-episode-(?<episode>\d+)(?!.*#9amovie)",
+        @"9anime\.mov/(?:watch/[^/]+-episode-|[^/]+-ep-)(?<episode>\d+)(?!.*#9amovie)",
         RegexOptions.Compiled | RegexOptions.IgnoreCase);
 
     /// <summary>
@@ -286,7 +287,7 @@ public static class PathHelper
             return Path.Combine(basePath, safeName, "Season 01", fileName);
         }
 
-        // 9anime episodes: /watch/{slug}-episode-{n} (season 1)
+        // 9anime episodes: /{slug}-ep-{n} or legacy /watch/{slug}-episode-{n} (season 1)
         var nineAnimeMatch = NineAnimeEpisodeFromUrl.Match(episodeUrl);
         if (nineAnimeMatch.Success)
         {
