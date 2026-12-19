@@ -8,6 +8,14 @@
     "category": "General",
     "versions": [
       {
+        "version": "3.0.0.8",
+        "changelog": "v3.0.0.8\n- Fix: Update 9anime URL parsing and episode path matching for the new /{slug} and /{slug}-ep-{num} layout (keeping legacy /watch/{slug}-episode-{num} compatible)\n- Feature: Add Vidara extractor (vidaraa.cc / vidara.so / mirror hosts) for FilmPalast downloads\n- Fix: Fail cleanly with unsupported host names when a title has no supported providers instead of retrying a fallback provider\n- Fix: Show full download errors in the History tab and unsupported hosts in the Providers panel\n- Feature: Automatically follow allowed MegaKino rotating-domain cover redirects, refresh the cached domain, and surface domain-rotation notices to administrators",
+        "targetAbi": "10.11.0.0",
+        "sourceUrl": "https://github.com/ByQuadiix/Ani-Downloader/releases/download/v3.0.0.8/jellyfin-aniworld-downloader-v3.0.0.8.zip",
+        "checksum": "7fad474c57b95d070796db3860b8b498",
+        "timestamp": "2026-12-19T22:43:59Z"
+      },
+      {
         "version": "3.0.0.7",
         "changelog": "v3.0.0.7\n- Fix: Route MegaKino, FilmPalast, and Moflix downloads through their respective services in DownloadService instead of falling back to AniWorld\n- Fix: Map LanguageDisplayName for MegaKino, FilmPalast, and Moflix consistently (language key 2 -> English Dub)",
         "targetAbi": "10.11.0.0",
